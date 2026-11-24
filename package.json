@@ -24,7 +24,7 @@
   ],
   "scripts": {
     "build": "node scripts/build-client.mjs",
-    "test": "node --test test/"
+    "test": "node --test test/host.test.mjs test/client.test.mjs test/normalize.test.mjs"
   },
   "dsh": {
     "bundle": {

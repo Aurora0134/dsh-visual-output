@@ -22,3 +22,7 @@ Edit it, run the tests, rebuild `client.js`, then reload the page.
 ## Limits
 
 24 KB and 1500 nodes per SVG, three visuals per turn, fixed light canvas, SVG only.
+
+## Version control
+
+本仓库为本地个人项目：仅本地 git 版本控制，不设远端。

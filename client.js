@@ -5,10 +5,17 @@
  * Host contract this file depends on:
  *  - window.__ModuleLoader__.load({ id, factory }); id equals the package name.
  *  - ctx.slots.inject('tool.call.toolview', () => ctx.slots.register(...))
- *    with key: 'show_visual' replaces the generic row for that wire tool name.
+ *    with key: 'show_visual' replaces the generic row for that wire tool name;
+ *    the tool is retired, but this row still renders conversations recorded
+ *    before the dsh-visual fence existed.
  *  - ctx.slots.inject('conversation.chat.markdown.fence', ...) with key
  *    'dsh-ui' receives { code, streaming, children }; a body that is not
  *    exactly one chart object returns children untouched.
+ *  - The same fence slot with key 'dsh-visual' receives { code, streaming,
+ *    meta, children }; a body that is one complete SVG document renders as a
+ *    VisualCard at the fence position, an unparsed streaming body shows the
+ *    preparing skeleton, and a settled invalid body returns children
+ *    untouched. meta, when the host passes it, is the fence's title.
  *  - Owner props: phase, block.time, block.isError, block.args.text(key),
  *    block.args.value(key), block.args.complete(key), block.args.stringLength(key).
  *  - ctx.locale.register / bind, ctx.effect.
@@ -586,16 +593,16 @@ window.__ModuleLoader__.load({
      * as a chart only when its body parses to exactly one chart object; every
      * other body, broken or not, stays with the original code-block renderer.
      */
-
+    
     const CHART_LIMITS = Object.freeze({
       hardBytes: 16 * 1024,
       series: 6,
       points: 60,
     });
-
+    
     /** Matches a fence that mentions a chart object, whatever else is wrong with it. */
     const CHART_MARKER = /"type"\s*:\s*"chart"/;
-
+    
     /** Model-facing kind words mapped onto the four drawable kinds. */
     const CHART_KINDS = new Map([
       ['bar', 'bar'],
@@ -613,7 +620,7 @@ window.__ModuleLoader__.load({
       ['doughnut', 'donut'],
       ['ring', 'donut'],
     ]);
-
+    
     /**
      * Whether a fence body mentions a chart object at all.
      * @param {string} code the fence body
@@ -622,7 +629,7 @@ window.__ModuleLoader__.load({
     function looksLikeChart(code) {
       return typeof code === 'string' && CHART_MARKER.test(code);
     }
-
+    
     function chartUtf8Bytes(value) {
       if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(value).length;
       let bytes = 0;
@@ -636,7 +643,7 @@ window.__ModuleLoader__.load({
       }
       return bytes;
     }
-
+    
     /**
      * Remove line and block comments and trailing commas outside string literals.
      * Only repairs that cannot change a value are applied.
@@ -696,7 +703,7 @@ window.__ModuleLoader__.load({
       }
       return changed ? out : text;
     }
-
+    
     /**
      * Parse one dsh-ui fence body into a chart.
      * @param {string} source the fence body
@@ -730,7 +737,7 @@ window.__ModuleLoader__.load({
       const chart = chartFromJson(json);
       return chart === null ? { status: 'pass' } : { status: 'ok', chart };
     }
-
+    
     /** Validate one decoded chart object, or null when the data does not hold. */
     function chartFromJson(json) {
       const rawKind = json.kind;
@@ -784,13 +791,13 @@ window.__ModuleLoader__.load({
       }
       return { kind, title, unit, categories, series };
     }
-
+    
     /** A tick or tooltip number: no separators, at most two decimals. */
     function formatChartNumber(value) {
       if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
       return String(Math.round(value * 100) / 100);
     }
-
+    
     /**
      * A value with its unit; a percent unit stays attached to the number.
      * @param {number|null} value the data value
@@ -803,13 +810,13 @@ window.__ModuleLoader__.load({
       if (unit === undefined || unit === null || unit === '') return number;
       return unit === '%' ? number + '%' : number + ' ' + unit;
     }
-
+    
     /** One display label, cut with an ellipsis when it is too long. */
     function clipLabel(text, max) {
       const value = typeof text === 'string' ? text : '';
       return value.length > max ? value.slice(0, Math.max(0, max - 1)) + '…' : value;
     }
-
+    
     /**
      * About four tidy ticks covering low..high with 1, 2, 2.5, and 5 times a power
      * of ten. Non-finite input, zero span, and extreme magnitude never loop or throw.
@@ -853,7 +860,7 @@ window.__ModuleLoader__.load({
       }
       return ticks.length < 2 ? [lo, hi] : ticks;
     }
-
+    
     /**
      * The value axis for one chart: bars and rows include zero; lines pad ten percent.
      * @param {number[]} values the finite data values
@@ -878,21 +885,21 @@ window.__ModuleLoader__.load({
       if (pad === 0 || !Number.isFinite(pad)) pad = 1;
       return niceTicks(low - pad, high + pad);
     }
-
+    
     const chartRound1 = (value) => Math.round(value * 10) / 10;
-
+    
     const XY_FRAME = { width: 640, height: 312, x0: 44, x1: 624, y0: 16, y1: 272, labelY: 292 };
     const HBAR_FRAME = { width: 640, x0: 116, x1: 624, y0: 14, rowMax: 26, rowMin: 14, rowBudget: 560 };
     const DONUT_FRAME = { size: 200, outer: 82, inner: 54 };
-
+    
     function chartPoint(cx, cy, r, angle) {
       return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
     }
-
+    
     function chartCoord(value) {
       return String(Math.round(value * 100) / 100);
     }
-
+    
     /** One donut ring segment as a path, from a0 over sweep radians. */
     function donutSlicePath(a0, sweep) {
       const frame = DONUT_FRAME;
@@ -909,7 +916,7 @@ window.__ModuleLoader__.load({
         'A' + frame.inner + ' ' + frame.inner + ' 0 ' + large + ' 0 ' + chartCoord(x0i) + ' ' + chartCoord(y0i) +
         'Z';
     }
-
+    
     function xyLayout(chart) {
       const frame = XY_FRAME;
       const values = [];
@@ -999,7 +1006,7 @@ window.__ModuleLoader__.load({
         hotspots,
       };
     }
-
+    
     function hbarLayout(chart) {
       const frame = HBAR_FRAME;
       const n = chart.categories.length;
@@ -1056,7 +1063,7 @@ window.__ModuleLoader__.load({
         hotspots: rows.map((row) => ({ index: row.index, x: frame.x0, y: row.y, width: frame.x1 - frame.x0, height: chartRound1(rowH) })),
       };
     }
-
+    
     function donutLayout(chart) {
       const values = chart.series[0].values;
       let total = 0;
@@ -1077,7 +1084,7 @@ window.__ModuleLoader__.load({
       }
       return { kind: 'donut', size: DONUT_FRAME.size, total, slices };
     }
-
+    
     /**
      * Compute the drawing geometry for one parsed chart.
      * @param {object} chart a chart from parseDshUiChart
@@ -1095,6 +1102,7 @@ window.__ModuleLoader__.load({
     const TOOL = 'show_visual';
     const FENCE = 'conversation.chat.markdown.fence';
     const FENCE_KEY = 'dsh-ui';
+    const VISUAL_FENCE_KEY = 'dsh-visual';
     const CHART_COLORS = ['#4f83f2', '#23b5a5', '#e0a63f', '#dd5c5c', '#8f7ce6', '#38a8e0'];
     const TAGS = {
       svg: 'svg',
@@ -1606,6 +1614,54 @@ window.__ModuleLoader__.load({
       return props.children;
     }
 
+    /** Lazy args view over one dsh-visual fence: the code block body is the payload. */
+    function fenceArgs(code, title) {
+      return {
+        text(key) {
+          if (key === 'svg') return code.trim() === '' ? null : code;
+          if (key === 'title') return title;
+          return null;
+        },
+        stringLength(key) {
+          return key === 'svg' ? code.length : undefined;
+        },
+      };
+    }
+
+    /**
+     * One dsh-visual Markdown fence: a body that is one complete SVG document
+     * renders as a card at the fence position. While the reply streams, an
+     * unparsed body shows the preparing skeleton; a settled body that fails
+     * validation keeps the original code block.
+     */
+    function VisualFenceLayer(props) {
+      const t = typeof props.t === 'function' ? props.t : function (key) { return key; };
+      const code = typeof props.code === 'string' ? props.code : '';
+      const meta = typeof props.meta === 'string' ? props.meta.trim() : '';
+      const title = meta === '' ? null : meta.slice(0, 80);
+      const streaming = props.streaming === true;
+      if (code.trim() !== '') {
+        try {
+          normalizeSvg(code, 'f');
+          return h(
+            VisualBoundary,
+            { fallback: t('boundary'), fallbackHint: t('failedHint') },
+            h(VisualCard, { block: { args: fenceArgs(code, title), isError: false }, phase: 'result', fallbackT: t }),
+          );
+        } catch (error) {
+          if (!streaming) return props.children;
+        }
+      }
+      if (streaming) {
+        return h(
+          VisualBoundary,
+          { fallback: t('boundary'), fallbackHint: t('failedHint') },
+          h(VisualCard, { block: { args: fenceArgs(code, title), isError: false }, phase: 'preparing', fallbackT: t }),
+        );
+      }
+      return props.children;
+    }
+
     /** Install the card stylesheet once and drop it again on teardown. */
     function installStyles() {
       const tagId = 'dsh-visualizer/card';
@@ -1657,6 +1713,15 @@ window.__ModuleLoader__.load({
             );
           });
         }, 'dsh-visualizer: chart fence');
+
+        ctx.effect(function () {
+          return ctx.slots.inject(FENCE, function () {
+            return ctx.slots.register(
+              { name: FENCE, key: VISUAL_FENCE_KEY, id: 'dsh-visualizer/fence/dsh-visual', locale: NS },
+              VisualFenceLayer,
+            );
+          });
+        }, 'dsh-visualizer: visual fence');
       },
     };
   },

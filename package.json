@@ -1,6 +1,6 @@
 {
   "name": "dsh-visualizer",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Renders model-authored SVG visuals and dsh-ui data charts inline in the conversation.",

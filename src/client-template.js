@@ -5,10 +5,17 @@
  * Host contract this file depends on:
  *  - window.__ModuleLoader__.load({ id, factory }); id equals the package name.
  *  - ctx.slots.inject('tool.call.toolview', () => ctx.slots.register(...))
- *    with key: 'show_visual' replaces the generic row for that wire tool name.
+ *    with key: 'show_visual' replaces the generic row for that wire tool name;
+ *    the tool is retired, but this row still renders conversations recorded
+ *    before the dsh-visual fence existed.
  *  - ctx.slots.inject('conversation.chat.markdown.fence', ...) with key
  *    'dsh-ui' receives { code, streaming, children }; a body that is not
  *    exactly one chart object returns children untouched.
+ *  - The same fence slot with key 'dsh-visual' receives { code, streaming,
+ *    meta, children }; a body that is one complete SVG document renders as a
+ *    VisualCard at the fence position, an unparsed streaming body shows the
+ *    preparing skeleton, and a settled invalid body returns children
+ *    untouched. meta, when the host passes it, is the fence's title.
  *  - Owner props: phase, block.time, block.isError, block.args.text(key),
  *    block.args.value(key), block.args.complete(key), block.args.stringLength(key).
  *  - ctx.locale.register / bind, ctx.effect.
@@ -33,6 +40,7 @@ window.__ModuleLoader__.load({
     const TOOL = 'show_visual';
     const FENCE = 'conversation.chat.markdown.fence';
     const FENCE_KEY = 'dsh-ui';
+    const VISUAL_FENCE_KEY = 'dsh-visual';
     const CHART_COLORS = ['#4f83f2', '#23b5a5', '#e0a63f', '#dd5c5c', '#8f7ce6', '#38a8e0'];
     const TAGS = {
       svg: 'svg',
@@ -544,6 +552,54 @@ window.__ModuleLoader__.load({
       return props.children;
     }
 
+    /** Lazy args view over one dsh-visual fence: the code block body is the payload. */
+    function fenceArgs(code, title) {
+      return {
+        text(key) {
+          if (key === 'svg') return code.trim() === '' ? null : code;
+          if (key === 'title') return title;
+          return null;
+        },
+        stringLength(key) {
+          return key === 'svg' ? code.length : undefined;
+        },
+      };
+    }
+
+    /**
+     * One dsh-visual Markdown fence: a body that is one complete SVG document
+     * renders as a card at the fence position. While the reply streams, an
+     * unparsed body shows the preparing skeleton; a settled body that fails
+     * validation keeps the original code block.
+     */
+    function VisualFenceLayer(props) {
+      const t = typeof props.t === 'function' ? props.t : function (key) { return key; };
+      const code = typeof props.code === 'string' ? props.code : '';
+      const meta = typeof props.meta === 'string' ? props.meta.trim() : '';
+      const title = meta === '' ? null : meta.slice(0, 80);
+      const streaming = props.streaming === true;
+      if (code.trim() !== '') {
+        try {
+          normalizeSvg(code, 'f');
+          return h(
+            VisualBoundary,
+            { fallback: t('boundary'), fallbackHint: t('failedHint') },
+            h(VisualCard, { block: { args: fenceArgs(code, title), isError: false }, phase: 'result', fallbackT: t }),
+          );
+        } catch (error) {
+          if (!streaming) return props.children;
+        }
+      }
+      if (streaming) {
+        return h(
+          VisualBoundary,
+          { fallback: t('boundary'), fallbackHint: t('failedHint') },
+          h(VisualCard, { block: { args: fenceArgs(code, title), isError: false }, phase: 'preparing', fallbackT: t }),
+        );
+      }
+      return props.children;
+    }
+
     /** Install the card stylesheet once and drop it again on teardown. */
     function installStyles() {
       const tagId = 'dsh-visualizer/card';
@@ -595,6 +651,15 @@ window.__ModuleLoader__.load({
             );
           });
         }, 'dsh-visualizer: chart fence');
+
+        ctx.effect(function () {
+          return ctx.slots.inject(FENCE, function () {
+            return ctx.slots.register(
+              { name: FENCE, key: VISUAL_FENCE_KEY, id: 'dsh-visualizer/fence/dsh-visual', locale: NS },
+              VisualFenceLayer,
+            );
+          });
+        }, 'dsh-visualizer: visual fence');
       },
     };
   },

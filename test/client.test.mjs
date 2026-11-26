@@ -49,9 +49,18 @@ function loadPlugin() {
   const bySlot = (name, key) => registrations.find((entry) => entry.options.name === name && entry.options.key === key);
   const toolview = bySlot('tool.call.toolview', 'show_visual');
   const fence = bySlot('conversation.chat.markdown.fence', 'dsh-ui');
+  const visualFence = bySlot('conversation.chat.markdown.fence', 'dsh-visual');
   assert.equal(typeof toolview, 'object');
   assert.equal(typeof fence, 'object');
-  return { toolview: toolview.component, fence: fence.component, fenceOptions: fence.options, React };
+  assert.equal(typeof visualFence, 'object');
+  return {
+    toolview: toolview.component,
+    fence: fence.component,
+    fenceOptions: fence.options,
+    visualFence: visualFence.component,
+    visualFenceOptions: visualFence.options,
+    React,
+  };
 }
 
 function render(node) {
@@ -240,4 +249,60 @@ test('hbar single series labels values at the bar end', () => {
   const labels = findAll(tree, (n) => n.props && n.props.className === 'dsv-ct-val');
   assert.equal(labels.length, 2);
   assert.equal(labels[1].children[0], '20 ms');
+});
+
+function renderVisualFence(props) {
+  const { visualFence, React } = loadPlugin();
+  return render(React.createElement(visualFence, Object.assign({ children: FALLBACK }, props)));
+}
+
+test('registers the dsh-visual fence layer under its key', () => {
+  const { visualFenceOptions } = loadPlugin();
+  assert.equal(visualFenceOptions.id, 'dsh-visualizer/fence/dsh-visual');
+  assert.equal(visualFenceOptions.key, 'dsh-visual');
+});
+
+test('renders a card from a settled dsh-visual fence with a meta title', () => {
+  const tree = renderVisualFence({ lang: 'dsh-visual', code: svg, meta: '架构总览', streaming: false });
+  const cards = findAll(tree, (n) => n.props && n.props.className === 'dsv-card');
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].props['data-state'], 'ready');
+  const titles = findAll(tree, (n) => n.props && n.props.className === 'dsv-title');
+  assert.equal(titles[0].children[0], '架构总览');
+  assert.equal(findAll(tree, (n) => n.type === 'svg' && n.props.viewBox === '0 0 720 320').length, 1);
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsv-caption').length, 0);
+});
+
+test('uses the untitled fallback when the fence has no meta title', () => {
+  const tree = renderVisualFence({ lang: 'dsh-visual', code: svg, streaming: false });
+  const titles = findAll(tree, (n) => n.props && n.props.className === 'dsv-title');
+  assert.equal(titles[0].children[0], 'untitled');
+});
+
+test('shows the drawing skeleton while a dsh-visual fence streams', () => {
+  const tree = renderVisualFence({ lang: 'dsh-visual', code: '<svg viewBox="0 0 720 320"><rect x="1"', streaming: true });
+  const skeletons = findAll(tree, (n) => n.props && n.props.className === 'dsv-skeleton');
+  assert.equal(skeletons.length, 1);
+  assert.equal(skeletons[0].props['aria-busy'], 'true');
+  const loading = findAll(tree, (n) => n.props && n.props.className === 'dsv-loading');
+  assert.equal(loading[0].children[0], 'drawing');
+});
+
+test('renders the card as soon as a streaming fence parses completely', () => {
+  const tree = renderVisualFence({ lang: 'dsh-visual', code: svg, meta: '流图中', streaming: true });
+  assert.equal(findAll(tree, (n) => n.props && n.props['data-state'] === 'ready').length, 1);
+});
+
+test('a settled invalid dsh-visual fence keeps the original code block', () => {
+  const bad = '<svg viewBox="0 0 10 10"><script>alert(1)</script></svg>';
+  assert.equal(renderVisualFence({ lang: 'dsh-visual', code: bad, streaming: false }), FALLBACK);
+});
+
+test('a settled over-limit dsh-visual fence keeps the original code block', () => {
+  const huge = '<svg viewBox="0 0 720 320"><text x="1" y="1" font-size="12">' + 'A'.repeat(24 * 1024) + '</text></svg>';
+  assert.equal(renderVisualFence({ lang: 'dsh-visual', code: huge, streaming: false }), FALLBACK);
+});
+
+test('an empty settled dsh-visual fence keeps the original code block', () => {
+  assert.equal(renderVisualFence({ lang: 'dsh-visual', code: '', streaming: false }), FALLBACK);
 });

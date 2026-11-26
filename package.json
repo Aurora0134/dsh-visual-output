@@ -1,9 +1,9 @@
 {
   "name": "dsh-visualizer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Renders model-authored SVG diagrams, charts, and UI sketches inline in the conversation.",
+  "description": "Renders model-authored SVG visuals and dsh-ui data charts inline in the conversation.",
   "icon": "./icon.svg",
   "exports": {
     ".": "./index.js",
@@ -24,7 +24,7 @@
   ],
   "scripts": {
     "build": "node scripts/build-client.mjs",
-    "test": "node --test test/host.test.mjs test/client.test.mjs test/normalize.test.mjs"
+    "test": "node --test test/host.test.mjs test/client.test.mjs test/normalize.test.mjs test/chart.test.mjs"
   },
   "dsh": {
     "bundle": {

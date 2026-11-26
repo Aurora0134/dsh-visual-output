@@ -40,11 +40,21 @@ function harness(config = {}) {
 
 const SVG = '<svg viewBox="0 0 720 320"><rect x="40" y="40" width="200" height="80" rx="8" fill="#eef4ff" stroke="#2563eb"/><text x="60" y="86" font-size="13" fill="#1f2328">Hello</text></svg>';
 
-test('registers both tools and the prompt section', () => {
+test('registers both tools and the routing prompt section', () => {
   const h = harness();
   assert.deepEqual(h.tools.map((entry) => entry.definition.name), ['show_visual', 'visual_guide']);
   assert.equal(h.sections.length, 1);
-  assert.equal(h.sections[0].text({ scope: undefined, toolSet: undefined }).includes('visual_guide'), true);
+  const text = h.sections[0].text({ scope: undefined, toolSet: undefined });
+  assert.equal(text.includes('dsh-ui'), true);
+  assert.equal(text.includes('show_visual'), true);
+  assert.equal(text.includes('visual_guide'), false);
+});
+
+test('chart guidance can be turned off', () => {
+  const h = harness({ charts: false });
+  const text = h.sections[0].text({ scope: undefined, toolSet: undefined });
+  assert.equal(text.includes('dsh-ui'), false);
+  assert.equal(text.includes('show_visual'), true);
 });
 
 test('valid call returns a one-line summary without the SVG', () => {

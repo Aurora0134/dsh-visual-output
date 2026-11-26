@@ -1,13 +1,15 @@
 /**
  * Host half of dsh-visualizer.
  *
- * Two tools and one client renderer:
+ * Two tools, one chart fence, and one client renderer:
  *   visual_guide - returns the design contract the model should follow
  *   show_visual  - validates an SVG payload and lets the Client draw it
+ *   dsh-ui fence - the Client draws a data chart from a dsh-ui code block
  *
  * The SVG never becomes a result content block. It travels as a tool argument
  * and is persisted in ToolCallBlock.arguments, which is also what lets a
- * refreshed conversation rebuild the card without any attachment.
+ * refreshed conversation rebuild the card without any attachment. The chart
+ * fence is plain Markdown: the message itself is the persisted source.
  */
 import { normalizeSvg } from './src/normalize.js';
 import { GUIDE } from './src/guide.js';
@@ -24,7 +26,7 @@ const MAX_CAPTION = 200;
 const MAX_LOADING = 4;
 
 const SHOW_DESCRIPTION = [
-  'Render an SVG visual inline in the conversation: a flow diagram, architecture sketch, chart, comparison table, or UI mockup. The SVG is shown as a card under this tool call, so the user sees the picture without opening a file.',
+  'Render an SVG visual inline in the conversation: a flow diagram, architecture sketch, relationship map, UI mockup, or any drawing the user explicitly asks for as SVG. The SVG is shown as a card under this tool call, so the user sees the picture without opening a file.',
   '',
   '**Before drawing:** call visual_guide once in the conversation to get the canvas, palette, type, spacing, and hard limits. It is cheap and prevents rework.',
   '',
@@ -41,12 +43,21 @@ const GUIDE_DESCRIPTION = [
   'Call this before the first show_visual in a conversation, and again if the user asks for a different visual style. It returns text only; it does not draw anything.',
 ].join('\n');
 
-const GUIDANCE = [
-  'When a picture would explain something better than prose, use visual_guide and then show_visual.',
-  'Call visual_guide once before the first visual to get the canvas, palette, type, spacing, and limits.',
-  'show_visual takes a complete SVG string; it is rendered inline as a card. It is not for decoration, code, logs, or content that a sentence or Markdown table states more clearly.',
-  'Keep one visual under about 120 elements and 24 KB, and draw at most 3 per turn. Do not repeat the SVG in the message text.',
+const ROUTING_INTRO =
+  '用户指定呈现格式时遵从指定。否则，一句话能说清就用文字，需要逐项查精确值就用表格。';
+
+const CHART_GUIDANCE = [
+  '比较类别、展示有序趋势或部分占比时，在结论附近输出一个 `dsh-ui` 图表代码块。只写有依据的数据；不要为成图补造数值。',
+  '',
+  '图表 kind 取 `bar`（柱状）、`hbar`（横向柱状）、`line`（折线）或 `donut`（环形，单组非负数值）；`series` 的 `values` 与 `categories` 一一对应，缺失点位用 `null`。',
+  '',
+  '```dsh-ui',
+  '{"type":"chart","kind":"line","title":"请求耗时","unit":"ms","categories":["周一","周二","周三"],"series":[{"name":"中位数","values":[120,95,110]}]}',
+  '```',
 ].join('\n');
+
+const SHOW_GUIDANCE =
+  '解释流程、实体关系或界面布局时，使用 `show_visual`，按工具说明读取 SVG 指南。同一组信息只画一次。';
 
 function positiveInteger(value, fallback, maximum) {
   return Number.isInteger(value) && value > 0 && value <= maximum ? value : fallback;
@@ -94,6 +105,7 @@ function summary(input, stats, bytes) {
  */
 export function apply(ctx, config = {}) {
   const enabled = config.enabled !== false;
+  const charts = config.charts !== false;
   const maxPerTurn = positiveInteger(config.maxPerTurn, DEFAULT_MAX_PER_TURN, 10);
 
   /** Per-agent turn quota, released with the agent. */
@@ -199,7 +211,12 @@ export function apply(ctx, config = {}) {
   ctx.systemPrompt.section({
     name: 'tool:' + SHOW_TOOL,
     order: SECTION_ORDER,
-    text: ({ scope, toolSet }) => (ctx.tools.get(SHOW_TOOL, scope, toolSet) === undefined ? '' : GUIDANCE),
+    text: ({ scope, toolSet }) => {
+      const parts = [ROUTING_INTRO];
+      if (charts) parts.push(CHART_GUIDANCE);
+      if (ctx.tools.get(SHOW_TOOL, scope, toolSet) !== undefined) parts.push(SHOW_GUIDANCE);
+      return parts.length > 1 ? parts.join('\n\n') : '';
+    },
   });
 
   // A message from the person starts a new turn: drop the previous quota so the

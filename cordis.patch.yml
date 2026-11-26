@@ -5,4 +5,5 @@
       name: dsh-visualizer
       config:
         enabled: true
+        charts: true
         maxPerTurn: 3

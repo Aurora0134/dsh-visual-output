@@ -1,11 +1,14 @@
 /**
  * Browser half of dsh-visualizer: the inline card shown where a show_visual
- * call appears.
+ * call appears, and the chart drawn from a dsh-ui Markdown fence.
  *
  * Host contract this file depends on:
  *  - window.__ModuleLoader__.load({ id, factory }); id equals the package name.
  *  - ctx.slots.inject('tool.call.toolview', () => ctx.slots.register(...))
  *    with key: 'show_visual' replaces the generic row for that wire tool name.
+ *  - ctx.slots.inject('conversation.chat.markdown.fence', ...) with key
+ *    'dsh-ui' receives { code, streaming, children }; a body that is not
+ *    exactly one chart object returns children untouched.
  *  - Owner props: phase, block.time, block.isError, block.args.text(key),
  *    block.args.value(key), block.args.complete(key), block.args.stringLength(key).
  *  - ctx.locale.register / bind, ctx.effect.
@@ -29,7 +32,7 @@ window.__ModuleLoader__.load({
      * same source before it turns the tree into React elements. Keeping one source
      * of truth matters because the Client must not trust the Host's verdict alone.
      */
-
+    
     const LIMITS = Object.freeze({
       maxBytes: 24 * 1024,
       maxNodes: 1500,
@@ -39,7 +42,7 @@ window.__ModuleLoader__.load({
       maxPoints: 4096,
       maxAttr: 2048,
     });
-
+    
     /** Style attributes shared by the drawable shapes. */
     const PAINT = [
       'fill',
@@ -53,7 +56,7 @@ window.__ModuleLoader__.load({
       'opacity',
       'transform',
     ];
-
+    
     /** Every element that may appear in a card, with its complete attribute set. */
     const ELEMENTS = {
       svg: ['viewBox', 'width', 'height', 'xmlns'],
@@ -85,18 +88,18 @@ window.__ModuleLoader__.load({
       radialGradient: ['cx', 'cy', 'r', 'fx', 'fy', 'gradientUnits'],
       stop: ['offset', 'stop-color', 'stop-opacity'],
     };
-
+    
     const ALLOWED = new Map(Object.entries(ELEMENTS).map(([name, attrs]) => [name, new Set(attrs)]));
-
+    
     const FORBIDDEN_ATTRIBUTES = new Set(['href', 'xlink:href', 'style', 'class']);
-
+    
     const TEXT_PARENTS = new Set(['text', 'tspan']);
     const WHITESPACE_PARENTS = new Set(['svg', 'g', 'defs', 'linearGradient', 'radialGradient']);
-
+    
     const SVG_NS = 'http://www.w3.org/2000/svg';
     const ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
     const UUID_LIKE = /[^A-Za-z0-9_-]/g;
-
+    
     const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
     const LENGTH = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?:px|%)?$/;
     const NUMBER_LIST = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?:px|%)?(?:[\s,]+[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?:px|%)?)*$/;
@@ -107,14 +110,14 @@ window.__ModuleLoader__.load({
     const COLOR_HEX = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
     const COLOR_NAME = /^[a-zA-Z]{3,24}$/;
     const URL_PAINT = /^url\(\s*#([a-z][a-z0-9-]{0,31})\s*\)$/;
-
+    
     class SvgError extends Error {
       constructor(message) {
         super(message);
         this.name = 'SvgError';
       }
     }
-
+    
     /**
      * Validate and canonicalize an SVG string.
      * @param {unknown} source raw SVG text supplied by the model
@@ -138,7 +141,7 @@ window.__ModuleLoader__.load({
       const root = rewriteTree(parsed, namespace, ids);
       return { root, nodeCount: parsed.nodeCount, elementCount: parsed.elementCount };
     }
-
+    
     function utf8Bytes(value) {
       if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(value).length;
       let bytes = 0;
@@ -152,18 +155,18 @@ window.__ModuleLoader__.load({
       }
       return bytes;
     }
-
+    
     function sanitizePrefix(value) {
       const cleaned = String(value === undefined || value === null ? '' : value)
         .replace(UUID_LIKE, '')
         .slice(0, 32);
       return cleaned === '' ? 'v' : cleaned;
     }
-
+    
     function fail(message) {
       throw new SvgError(message);
     }
-
+    
     function parseDocument(source) {
       let cursor = 0;
       const length = source.length;
@@ -171,9 +174,9 @@ window.__ModuleLoader__.load({
       const stack = [root];
       let nodeCount = 0;
       let elementCount = 0;
-
+    
       const top = () => stack[stack.length - 1];
-
+    
       const addNode = (node) => {
         const parent = top();
         if (parent === root) {
@@ -193,7 +196,7 @@ window.__ModuleLoader__.load({
         parent.children.push(node);
         return node;
       };
-
+    
       const addText = (raw) => {
         const parent = top();
         if (parent === root || parent.name === 'svg') {
@@ -209,7 +212,7 @@ window.__ModuleLoader__.load({
         if (raw.length > LIMITS.maxText) fail('a text node exceeds ' + LIMITS.maxText + ' characters');
         addNode({ type: 'text', value: raw });
       };
-
+    
       while (cursor < length) {
         const nextTag = source.indexOf('<', cursor);
         const textEnd = nextTag === -1 ? length : nextTag;
@@ -220,12 +223,12 @@ window.__ModuleLoader__.load({
         }
         if (nextTag === -1) break;
         cursor = nextTag;
-
+    
         if (source.startsWith('<!--', cursor)) fail('XML comments are not allowed');
         if (source.startsWith('<![CDATA[', cursor)) fail('CDATA sections are not allowed');
         if (source.startsWith('<!', cursor)) fail('DOCTYPE and entity declarations are not allowed');
         if (source.startsWith('<?', cursor)) fail('processing instructions are not allowed');
-
+    
         if (source.startsWith('</', cursor)) {
           cursor += 2;
           const name = readName(source, cursor);
@@ -238,14 +241,14 @@ window.__ModuleLoader__.load({
           if (open.name !== name) fail('closing tag </' + name + '> does not match <' + open.name + '>');
           continue;
         }
-
+    
         cursor += 1;
         const name = readName(source, cursor);
         if (name === '') fail('a start tag has no element name');
         cursor += name.length;
         if (!ALLOWED.has(name)) fail('unsupported element <' + name + '>');
         if (stack.length === 1 && root.children.length > 0) fail('svg must contain exactly one root element');
-
+    
         const attrs = Object.create(null);
         let selfClosing = false;
         for (;;) {
@@ -291,11 +294,11 @@ window.__ModuleLoader__.load({
           }
           attrs[attribute] = value;
         }
-
+    
         const node = addNode({ type: 'element', name, attrs, children: [] });
         if (!selfClosing) stack.push(node);
       }
-
+    
       if (stack.length !== 1) fail('unclosed element <' + top().name + '>');
       if (root.children.length !== 1) fail('svg must contain exactly one root element');
       const documentRoot = root.children[0];
@@ -303,20 +306,20 @@ window.__ModuleLoader__.load({
       documentRoot.elementCount = elementCount;
       return documentRoot;
     }
-
+    
     function readName(source, start) {
       let cursor = start;
       if (cursor >= source.length || !/[A-Za-z_]/.test(source[cursor])) return '';
       while (cursor < source.length && /[A-Za-z0-9_.:-]/.test(source[cursor])) cursor += 1;
       return source.slice(start, cursor);
     }
-
+    
     function skipWhitespace(source, start) {
       let cursor = start;
       while (cursor < source.length && /\s/.test(source[cursor])) cursor += 1;
       return cursor;
     }
-
+    
     function decodeEntities(value, where) {
       let result = '';
       for (let index = 0; index < value.length; index += 1) {
@@ -351,7 +354,7 @@ window.__ModuleLoader__.load({
       }
       return result;
     }
-
+    
     function checkCharacters(value, where) {
       for (const char of value) {
         const code = char.codePointAt(0);
@@ -360,7 +363,7 @@ window.__ModuleLoader__.load({
         }
       }
     }
-
+    
     function allowedParent(name, parent) {
       if (parent === 'svg') {
         return ['g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'defs'].includes(name);
@@ -374,14 +377,14 @@ window.__ModuleLoader__.load({
       if (parent === 'linearGradient' || parent === 'radialGradient') return name === 'stop';
       return false;
     }
-
+    
     function validateRoot(node) {
       if (node.name !== 'svg') fail('the root element must be <svg>');
       if (!Object.prototype.hasOwnProperty.call(node.attrs, 'viewBox')) {
         fail('<svg> must have a viewBox attribute, for example viewBox="0 0 720 320"');
       }
     }
-
+    
     function validateTree(node) {
       if (node.type === 'text') return;
       const allowed = ALLOWED.get(node.name);
@@ -405,7 +408,7 @@ window.__ModuleLoader__.load({
       }
       for (const child of node.children) validateTree(child);
     }
-
+    
     function validateAttribute(element, key, value, node) {
       const trimmed = value.trim();
       if (trimmed === '') fail('attribute "' + key + '" on <' + element + '> is empty');
@@ -520,7 +523,7 @@ window.__ModuleLoader__.load({
       }
       fail('attribute "' + key + '" is not supported');
     }
-
+    
     function validatePaint(element, key, value) {
       const reference = URL_PAINT.exec(value);
       if (reference !== null) {
@@ -535,7 +538,7 @@ window.__ModuleLoader__.load({
       }
       fail('paint value "' + value + '" on <' + element + '> is not a color or url(#id)');
     }
-
+    
     function collectIds(node) {
       const ids = new Set();
       if (node.type === 'text') return ids;
@@ -552,7 +555,7 @@ window.__ModuleLoader__.load({
       }
       return ids;
     }
-
+    
     function rewriteTree(node, prefix, ids) {
       if (node.type === 'text') return { type: 'text', value: node.value };
       const attrs = Object.create(null);
@@ -565,7 +568,7 @@ window.__ModuleLoader__.load({
       const children = node.children.map((child) => rewriteTree(child, prefix, ids));
       return { type: 'element', name: node.name, attrs, children };
     }
-
+    
     function rewritePaint(value, prefix, ids, element) {
       const reference = URL_PAINT.exec(value);
       if (reference === null) return value;
@@ -575,9 +578,524 @@ window.__ModuleLoader__.load({
     }
 
 
+    /**
+     * dsh-ui chart fence parsing and geometry for dsh-visualizer.
+     *
+     * Pure JavaScript: no DOM, no React, no network. The client build inlines this
+     * source beside the SVG normalizer; tests import it directly. A fence renders
+     * as a chart only when its body parses to exactly one chart object; every
+     * other body, broken or not, stays with the original code-block renderer.
+     */
+
+    const CHART_LIMITS = Object.freeze({
+      hardBytes: 16 * 1024,
+      series: 6,
+      points: 60,
+    });
+
+    /** Matches a fence that mentions a chart object, whatever else is wrong with it. */
+    const CHART_MARKER = /"type"\s*:\s*"chart"/;
+
+    /** Model-facing kind words mapped onto the four drawable kinds. */
+    const CHART_KINDS = new Map([
+      ['bar', 'bar'],
+      ['column', 'bar'],
+      ['columns', 'bar'],
+      ['hbar', 'hbar'],
+      ['barh', 'hbar'],
+      ['horizontal', 'hbar'],
+      ['horizontalbar', 'hbar'],
+      ['line', 'line'],
+      ['area', 'line'],
+      ['spline', 'line'],
+      ['donut', 'donut'],
+      ['pie', 'donut'],
+      ['doughnut', 'donut'],
+      ['ring', 'donut'],
+    ]);
+
+    /**
+     * Whether a fence body mentions a chart object at all.
+     * @param {string} code the fence body
+     * @returns {boolean} true when the body names a chart type
+     */
+    function looksLikeChart(code) {
+      return typeof code === 'string' && CHART_MARKER.test(code);
+    }
+
+    function chartUtf8Bytes(value) {
+      if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(value).length;
+      let bytes = 0;
+      for (let index = 0; index < value.length; index += 1) {
+        const code = value.codePointAt(index);
+        if (code > 0xffff) index += 1;
+        if (code <= 0x7f) bytes += 1;
+        else if (code <= 0x7ff) bytes += 2;
+        else if (code <= 0xffff) bytes += 3;
+        else bytes += 4;
+      }
+      return bytes;
+    }
+
+    /**
+     * Remove line and block comments and trailing commas outside string literals.
+     * Only repairs that cannot change a value are applied.
+     * @param {string} text JSON text
+     * @returns {string} the repaired text, or the original when nothing changed
+     */
+    function relaxJson(text) {
+      let out = '';
+      let i = 0;
+      let changed = false;
+      const n = text.length;
+      while (i < n) {
+        const c = text[i];
+        if (c === '"') {
+          out += c;
+          i += 1;
+          while (i < n) {
+            const d = text[i];
+            out += d;
+            i += 1;
+            if (d === '\\') {
+              if (i < n) {
+                out += text[i];
+                i += 1;
+              }
+              continue;
+            }
+            if (d === '"') break;
+          }
+          continue;
+        }
+        if (c === '/' && text[i + 1] === '/') {
+          changed = true;
+          while (i < n && text[i] !== '\n') i += 1;
+          out += ' ';
+          continue;
+        }
+        if (c === '/' && text[i + 1] === '*') {
+          changed = true;
+          const end = text.indexOf('*/', i + 2);
+          i = end === -1 ? n : end + 2;
+          out += ' ';
+          continue;
+        }
+        if (c === ',') {
+          let j = i + 1;
+          while (j < n && /\s/.test(text[j])) j += 1;
+          if (text[j] === ']' || text[j] === '}') {
+            changed = true;
+            out += ' ';
+            i = j;
+            continue;
+          }
+        }
+        out += c;
+        i += 1;
+      }
+      return changed ? out : text;
+    }
+
+    /**
+     * Parse one dsh-ui fence body into a chart.
+     * @param {string} source the fence body
+     * @param {{streaming?: boolean}} [options] whether the document still streams
+     * @returns {{status: 'ok', chart: object} | {status: 'incomplete'} | {status: 'pass'}}
+     *   pass returns the fence to the original code-block renderer.
+     */
+    function parseDshUiChart(source, options = {}) {
+      if (typeof source !== 'string' || source.trim() === '') return { status: 'pass' };
+      if (!looksLikeChart(source)) return { status: 'pass' };
+      if (chartUtf8Bytes(source) > CHART_LIMITS.hardBytes) return { status: 'pass' };
+      const trimmed = source.trim();
+      let json;
+      try {
+        json = JSON.parse(trimmed);
+      } catch (error) {
+        const relaxed = relaxJson(trimmed);
+        let repaired = false;
+        if (relaxed !== trimmed) {
+          try {
+            json = JSON.parse(relaxed);
+            repaired = true;
+          } catch (retryError) {
+            // The original failure decides the outcome.
+          }
+        }
+        if (!repaired) return options.streaming ? { status: 'incomplete' } : { status: 'pass' };
+      }
+      if (json === null || typeof json !== 'object' || Array.isArray(json)) return { status: 'pass' };
+      if (json.type !== 'chart') return { status: 'pass' };
+      const chart = chartFromJson(json);
+      return chart === null ? { status: 'pass' } : { status: 'ok', chart };
+    }
+
+    /** Validate one decoded chart object, or null when the data does not hold. */
+    function chartFromJson(json) {
+      const rawKind = json.kind;
+      let kind = 'bar';
+      if (rawKind !== undefined && rawKind !== null) {
+        if (typeof rawKind !== 'string') return null;
+        const alias = CHART_KINDS.get(rawKind.toLowerCase());
+        if (alias === undefined) return null;
+        kind = alias;
+      }
+      const title = json.title;
+      if (title !== undefined && title !== null && typeof title !== 'string') return null;
+      const unit = json.unit;
+      if (unit !== undefined && unit !== null && typeof unit !== 'string') return null;
+      const rawCategories = json.categories;
+      if (!Array.isArray(rawCategories) || rawCategories.length === 0 || rawCategories.length > CHART_LIMITS.points) return null;
+      const categories = [];
+      for (const category of rawCategories) {
+        if (typeof category === 'string') categories.push(category);
+        else if (typeof category === 'number' && Number.isFinite(category)) categories.push(String(category));
+        else return null;
+      }
+      const rawSeries = json.series;
+      if (!Array.isArray(rawSeries) || rawSeries.length === 0 || rawSeries.length > CHART_LIMITS.series) return null;
+      if (kind === 'donut' && rawSeries.length > 1) return null;
+      const series = [];
+      for (const item of rawSeries) {
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) return null;
+        const name = item.name;
+        if (name !== undefined && name !== null && typeof name !== 'string') return null;
+        const rawValues = item.values;
+        if (!Array.isArray(rawValues) || rawValues.length !== categories.length) return null;
+        const values = [];
+        for (const value of rawValues) {
+          if (value === null) {
+            values.push(null);
+            continue;
+          }
+          if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+          values.push(value);
+        }
+        series.push({ name: name === undefined || name === null ? undefined : name, values });
+      }
+      if (kind === 'donut') {
+        let total = 0;
+        for (const value of series[0].values) {
+          if (value === null || value < 0) return null;
+          total += value;
+        }
+        if (!(total > 0)) return null;
+      }
+      return { kind, title, unit, categories, series };
+    }
+
+    /** A tick or tooltip number: no separators, at most two decimals. */
+    function formatChartNumber(value) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+      return String(Math.round(value * 100) / 100);
+    }
+
+    /**
+     * A value with its unit; a percent unit stays attached to the number.
+     * @param {number|null} value the data value
+     * @param {string} [unit] the chart unit
+     * @returns {string} the display text
+     */
+    function withUnit(value, unit) {
+      if (value === null || value === undefined) return '—';
+      const number = formatChartNumber(value);
+      if (unit === undefined || unit === null || unit === '') return number;
+      return unit === '%' ? number + '%' : number + ' ' + unit;
+    }
+
+    /** One display label, cut with an ellipsis when it is too long. */
+    function clipLabel(text, max) {
+      const value = typeof text === 'string' ? text : '';
+      return value.length > max ? value.slice(0, Math.max(0, max - 1)) + '…' : value;
+    }
+
+    /**
+     * About four tidy ticks covering low..high with 1, 2, 2.5, and 5 times a power
+     * of ten. Non-finite input, zero span, and extreme magnitude never loop or throw.
+     * @param {number} low the lower bound
+     * @param {number} high the upper bound
+     * @returns {number[]} tick values, ascending
+     */
+    function niceTicks(low, high) {
+      if (!Number.isFinite(low) || !Number.isFinite(high)) return [0, 1];
+      let lo = low;
+      let hi = high;
+      if (lo === hi) {
+        lo = Math.min(0, lo);
+        hi = hi === 0 ? 1 : Math.max(0, hi);
+      }
+      if (lo === hi) hi = lo + 1;
+      if (lo > hi) {
+        const swap = lo;
+        lo = hi;
+        hi = swap;
+      }
+      const raw = (hi - lo) / 4;
+      if (!Number.isFinite(raw) || raw <= 0) return [lo, hi];
+      const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
+      if (!Number.isFinite(magnitude) || magnitude <= 0) return [lo, hi];
+      let step = 10 * magnitude;
+      for (const scale of [1, 2, 2.5, 5, 10]) {
+        if (scale * magnitude >= raw * (1 - 1e-12)) {
+          step = scale * magnitude;
+          break;
+        }
+      }
+      const start = Math.floor(lo / step + 1e-9) * step;
+      const end = Math.ceil(hi / step - 1e-9) * step;
+      if (!Number.isFinite(start) || !Number.isFinite(end)) return [lo, hi];
+      const ticks = [];
+      for (let i = 0; i < 24; i++) {
+        const value = start + step * i;
+        if (value > end + step / 2) break;
+        ticks.push(Number(value.toPrecision(12)));
+      }
+      return ticks.length < 2 ? [lo, hi] : ticks;
+    }
+
+    /**
+     * The value axis for one chart: bars and rows include zero; lines pad ten percent.
+     * @param {number[]} values the finite data values
+     * @param {boolean} zero whether zero must be on the axis
+     * @returns {number[]} tick values, ascending
+     */
+    function chartValueAxis(values, zero) {
+      const finite = [];
+      for (const value of values) {
+        if (typeof value === 'number' && Number.isFinite(value)) finite.push(value);
+      }
+      if (finite.length === 0) return niceTicks(0, 1);
+      let low = Infinity;
+      let high = -Infinity;
+      for (const value of finite) {
+        if (value < low) low = value;
+        if (value > high) high = value;
+      }
+      if (zero) return niceTicks(Math.min(0, low), Math.max(0, high));
+      let pad = (high - low) * 0.1;
+      if (pad === 0 || !Number.isFinite(pad)) pad = Math.abs(high) * 0.1;
+      if (pad === 0 || !Number.isFinite(pad)) pad = 1;
+      return niceTicks(low - pad, high + pad);
+    }
+
+    const chartRound1 = (value) => Math.round(value * 10) / 10;
+
+    const XY_FRAME = { width: 640, height: 312, x0: 44, x1: 624, y0: 16, y1: 272, labelY: 292 };
+    const HBAR_FRAME = { width: 640, x0: 116, x1: 624, y0: 14, rowMax: 26, rowMin: 14, rowBudget: 560 };
+    const DONUT_FRAME = { size: 200, outer: 82, inner: 54 };
+
+    function chartPoint(cx, cy, r, angle) {
+      return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
+    }
+
+    function chartCoord(value) {
+      return String(Math.round(value * 100) / 100);
+    }
+
+    /** One donut ring segment as a path, from a0 over sweep radians. */
+    function donutSlicePath(a0, sweep) {
+      const frame = DONUT_FRAME;
+      const c = frame.size / 2;
+      const a1 = a0 + sweep;
+      const large = sweep > Math.PI ? 1 : 0;
+      const [x0o, y0o] = chartPoint(c, c, frame.outer, a0);
+      const [x1o, y1o] = chartPoint(c, c, frame.outer, a1);
+      const [x1i, y1i] = chartPoint(c, c, frame.inner, a1);
+      const [x0i, y0i] = chartPoint(c, c, frame.inner, a0);
+      return 'M' + chartCoord(x0o) + ' ' + chartCoord(y0o) +
+        'A' + frame.outer + ' ' + frame.outer + ' 0 ' + large + ' 1 ' + chartCoord(x1o) + ' ' + chartCoord(y1o) +
+        'L' + chartCoord(x1i) + ' ' + chartCoord(y1i) +
+        'A' + frame.inner + ' ' + frame.inner + ' 0 ' + large + ' 0 ' + chartCoord(x0i) + ' ' + chartCoord(y0i) +
+        'Z';
+    }
+
+    function xyLayout(chart) {
+      const frame = XY_FRAME;
+      const values = [];
+      for (const series of chart.series) {
+        for (const value of series.values) if (value !== null) values.push(value);
+      }
+      const ticks = chartValueAxis(values, chart.kind !== 'line');
+      const yMin = ticks[0];
+      const yMax = ticks[ticks.length - 1];
+      const span = yMax - yMin !== 0 ? yMax - yMin : 1;
+      const yOf = (value) => chartRound1(frame.y1 - ((value - yMin) / span) * (frame.y1 - frame.y0));
+      const n = chart.categories.length;
+      const bandW = (frame.x1 - frame.x0) / n;
+      const centers = [];
+      for (let i = 0; i < n; i++) centers.push(chartRound1(frame.x0 + bandW * (i + 0.5)));
+      const count = chart.series.length;
+      const inner = Math.min(bandW * 0.7, 48);
+      const slot = inner / count;
+      const gap = count > 1 && slot > 4 ? 1 : 0;
+      const barW = Math.max(1, chartRound1(slot - gap));
+      const bars = [];
+      if (chart.kind === 'bar') {
+        const zeroY = yOf(Math.min(Math.max(0, yMin), yMax));
+        for (let i = 0; i < n; i++) {
+          for (let s = 0; s < count; s++) {
+            const value = chart.series[s].values[i];
+            if (value === null) continue;
+            const y = yOf(value);
+            const top = Math.min(y, zeroY);
+            const height = Math.abs(zeroY - y);
+            if (!(height > 0)) continue;
+            bars.push({
+              series: s,
+              index: i,
+              x: chartRound1(centers[i] - inner / 2 + s * slot + gap / 2),
+              y: chartRound1(top),
+              width: barW,
+              height: chartRound1(height),
+            });
+          }
+        }
+      }
+      const lines = [];
+      if (chart.kind === 'line') {
+        for (let s = 0; s < count; s++) {
+          const segments = [];
+          const dots = [];
+          let current = [];
+          for (let i = 0; i < n; i++) {
+            const value = chart.series[s].values[i];
+            if (value === null) {
+              if (current.length > 0) segments.push(current);
+              current = [];
+              continue;
+            }
+            const point = [centers[i], yOf(value)];
+            current.push(point);
+            dots.push({ series: s, index: i, cx: point[0], cy: point[1] });
+          }
+          if (current.length > 0) segments.push(current);
+          lines.push({ series: s, segments, dots });
+        }
+      }
+      const step = bandW < 34 ? Math.ceil(34 / bandW) : 1;
+      const labels = [];
+      for (let i = 0; i < n; i++) {
+        labels.push({ index: i, x: centers[i], text: clipLabel(chart.categories[i], 10), show: i % step === 0 });
+      }
+      const hotspots = [];
+      for (let i = 0; i < n; i++) {
+        hotspots.push({ index: i, x: chartRound1(frame.x0 + bandW * i), y: frame.y0, width: chartRound1(bandW), height: frame.y1 - frame.y0 });
+      }
+      return {
+        kind: chart.kind,
+        width: frame.width,
+        height: frame.height,
+        x0: frame.x0,
+        y0: frame.y0,
+        x1: frame.x1,
+        y1: frame.y1,
+        labelY: frame.labelY,
+        ticks: ticks.map((value) => ({ value, y: yOf(value), label: formatChartNumber(value) })),
+        zeroY: yMin <= 0 && yMax >= 0 && chart.kind === 'bar' ? yOf(0) : null,
+        labels,
+        bars,
+        lines,
+        hotspots,
+      };
+    }
+
+    function hbarLayout(chart) {
+      const frame = HBAR_FRAME;
+      const n = chart.categories.length;
+      const count = chart.series.length;
+      const values = [];
+      for (const series of chart.series) {
+        for (const value of series.values) if (value !== null) values.push(value);
+      }
+      const ticks = chartValueAxis(values, true);
+      const xMin = ticks[0];
+      const xMax = ticks[ticks.length - 1];
+      const span = xMax - xMin !== 0 ? xMax - xMin : 1;
+      const xOf = (value) => chartRound1(frame.x0 + ((value - xMin) / span) * (frame.x1 - frame.x0));
+      const rowH = Math.max(frame.rowMin, Math.min(frame.rowMax, frame.rowBudget / n));
+      const slotH = (rowH - 4) / count;
+      const barH = Math.max(2, Math.min(18, slotH - (slotH > 5 ? 1 : 0)));
+      const zeroX = xOf(Math.min(Math.max(0, xMin), xMax));
+      const rows = [];
+      for (let i = 0; i < n; i++) {
+        const rowY = chartRound1(frame.y0 + i * rowH);
+        const bars = [];
+        for (let s = 0; s < count; s++) {
+          const value = chart.series[s].values[i];
+          if (value === null) continue;
+          const xValue = xOf(value);
+          bars.push({
+            series: s,
+            index: i,
+            value,
+            x: chartRound1(Math.min(xValue, zeroX)),
+            y: chartRound1(rowY + 2 + s * slotH + (slotH - barH) / 2),
+            width: chartRound1(Math.abs(zeroX - xValue)),
+            height: chartRound1(barH),
+            end: xValue,
+          });
+        }
+        rows.push({ index: i, y: rowY, height: chartRound1(rowH), label: clipLabel(chart.categories[i], 9), bars });
+      }
+      const axisY = chartRound1(frame.y0 + n * rowH + 6);
+      const tickStep = Math.max(1, Math.ceil(ticks.length / ((frame.x1 - frame.x0) / 40)));
+      return {
+        kind: 'hbar',
+        width: frame.width,
+        height: chartRound1(axisY + 30),
+        x0: frame.x0,
+        x1: frame.x1,
+        top: frame.y0,
+        bottom: chartRound1(axisY - 6),
+        axisY,
+        zeroX,
+        single: count === 1,
+        ticks: ticks.map((value, i) => ({ value, x: xOf(value), label: formatChartNumber(value), show: i % tickStep === 0 })),
+        rows,
+        hotspots: rows.map((row) => ({ index: row.index, x: frame.x0, y: row.y, width: frame.x1 - frame.x0, height: chartRound1(rowH) })),
+      };
+    }
+
+    function donutLayout(chart) {
+      const values = chart.series[0].values;
+      let total = 0;
+      for (const value of values) total += value === null ? 0 : value;
+      let angle = -Math.PI / 2;
+      const slices = [];
+      for (let i = 0; i < values.length; i++) {
+        const value = values[i];
+        const share = value === null || total <= 0 ? 0 : value / total;
+        const sweep = share <= 0 ? 0 : Math.min(share * Math.PI * 2, Math.PI * 2 - 1e-6);
+        slices.push({
+          index: i,
+          value,
+          percent: share * 100,
+          path: sweep > 0 ? donutSlicePath(angle, sweep) : null,
+        });
+        angle += sweep;
+      }
+      return { kind: 'donut', size: DONUT_FRAME.size, total, slices };
+    }
+
+    /**
+     * Compute the drawing geometry for one parsed chart.
+     * @param {object} chart a chart from parseDshUiChart
+     * @returns {object} kind-specific geometry for the client renderer
+     */
+    function chartLayout(chart) {
+      if (chart.kind === 'donut') return donutLayout(chart);
+      if (chart.kind === 'hbar') return hbarLayout(chart);
+      return xyLayout(chart);
+    }
+
+
     const NS = 'dsh-visualizer';
     const SLOT = 'tool.call.toolview';
     const TOOL = 'show_visual';
+    const FENCE = 'conversation.chat.markdown.fence';
+    const FENCE_KEY = 'dsh-ui';
+    const CHART_COLORS = ['#4f83f2', '#23b5a5', '#e0a63f', '#dd5c5c', '#8f7ce6', '#38a8e0'];
     const TAGS = {
       svg: 'svg',
       g: 'g',
@@ -649,6 +1167,39 @@ window.__ModuleLoader__.load({
       '.dsv-error-title{color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;font-weight:600}',
       '.dsv-error-body{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;overflow-wrap:anywhere}',
       '.dsv-error-hint{color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px}',
+      '.dsv-chart{display:flex;flex-direction:column;margin:6px 0;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,10px);background:var(--dsw-alias-bg-layer-1,#fff);overflow:hidden}',
+      '.dsv-chart-title{padding:10px 12px 0;color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:20px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dsv-chart-head{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:8px 12px 0}',
+      '.dsv-ct-key{display:inline-flex;align-items:center;gap:6px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
+      '.dsv-ct-swatch{flex:none;width:10px;height:10px;border-radius:3px}',
+      '.dsv-ct-swatch-line{width:12px;height:3px;border-radius:2px}',
+      '.dsv-ct-unit{margin-left:auto;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px}',
+      '.dsv-chart-body{margin:8px 12px 0;padding:8px}',
+      '.dsv-chart-plot{position:relative}',
+      '.dsv-chart-svg{display:block;width:100%;height:auto;font-family:inherit}',
+      '.dsv-ct-grid{stroke:var(--dsw-alias-border-l1)}',
+      '.dsv-ct-axis{stroke:var(--dsw-alias-border-l2)}',
+      '.dsv-ct-tick{font-size:11px;fill:var(--dsw-alias-label-secondary)}',
+      '.dsv-ct-cat{font-size:11px;fill:var(--dsw-alias-label-secondary)}',
+      '.dsv-ct-val{font-size:11px;fill:var(--dsw-alias-label-secondary)}',
+      '.dsv-ct-hot{position:absolute;appearance:none;background:transparent;border:0;padding:0;margin:0;font:inherit;color:inherit;cursor:default;border-radius:4px}',
+      '.dsv-ct-hot:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px}',
+      '.dsv-ct-tip{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);display:none;flex-direction:column;gap:1px;padding:6px 10px;background:var(--dsw-alias-bg-overlay);border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,8px);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;white-space:nowrap;pointer-events:none;box-shadow:0 4px 16px rgba(9,12,20,.14)}',
+      '.dsv-ct-hot:hover .dsv-ct-tip,.dsv-ct-hot:focus-visible .dsv-ct-tip{display:flex}',
+      '.dsv-ct-hot[data-side="start"] .dsv-ct-tip{left:0;transform:none}',
+      '.dsv-ct-hot[data-side="end"] .dsv-ct-tip{left:auto;right:0;transform:none}',
+      '.dsv-ct-tip-cat{font-weight:600}',
+      '.dsv-ct-tip-line{color:var(--dsw-alias-label-secondary)}',
+      '.dsv-ct-slice{stroke:var(--dsw-alias-bg-layer-1);stroke-width:1;outline:none}',
+      '.dsv-ct-slice:hover{opacity:.85}',
+      '.dsv-ct-slice:focus-visible{stroke:var(--dsw-alias-label-primary);stroke-width:2}',
+      '.dsv-ct-donut{display:flex;align-items:center;gap:16px}',
+      '.dsv-ct-donut-svg{flex:none;width:180px;max-width:44%;height:auto}',
+      '.dsv-ct-donut-legend{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1}',
+      '.dsv-ct-drow{display:flex;align-items:center;gap:8px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
+      '.dsv-ct-dname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dsv-ct-dval{margin-left:auto;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;white-space:nowrap}',
+      '.dsv-chart-skeleton{min-height:220px;background:var(--dsw-alias-bg-layer-2);border-radius:var(--dsw-radius-md,8px)}',
     ].join('');
 
     /** Read one string argument; a streaming view answers a prefix and never throws. */
@@ -862,6 +1413,199 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** A percentage number, one decimal at most. */
+    function chartPercent(value) {
+      return formatChartNumber(Math.round(value * 10) / 10) + '%';
+    }
+
+    /** The tooltip and aria text for one category column: data words only. */
+    function chartTooltip(chart, index) {
+      const rows = [chart.categories[index]];
+      for (const series of chart.series) {
+        const value = series.values[index];
+        rows.push((series.name === undefined ? '' : series.name + ' ') + withUnit(value, chart.unit));
+      }
+      return rows;
+    }
+
+    /** One column-sized button that carries the values and shows them on hover or focus. */
+    function chartHotspot(chart, spot, totalW, totalH) {
+      const pct = (a, b) => (a / b) * 100;
+      const center = ((spot.x + spot.width / 2) / totalW) * 100;
+      const side = center < 15 ? 'start' : center > 85 ? 'end' : null;
+      const rows = chartTooltip(chart, spot.index);
+      return h(
+        'button',
+        {
+          key: 'h' + spot.index,
+          type: 'button',
+          className: 'dsv-ct-hot',
+          tabIndex: 0,
+          'aria-label': rows.join(', '),
+          'data-side': side,
+          style: {
+            left: pct(spot.x, totalW) + '%',
+            top: pct(spot.y, totalH) + '%',
+            width: pct(spot.width, totalW) + '%',
+            height: pct(spot.height, totalH) + '%',
+          },
+        },
+        h(
+          'span',
+          { className: 'dsv-ct-tip' },
+          h('span', { className: 'dsv-ct-tip-cat' }, rows[0]),
+          rows.slice(1).map((line, index) => h('span', { key: 'l' + index, className: 'dsv-ct-tip-line' }, line)),
+        ),
+      );
+    }
+
+    /** A vertical-bars or line chart body, from xyLayout geometry. */
+    function xyChartBody(chart, layout) {
+      const children = [];
+      for (const tick of layout.ticks) {
+        children.push(h('line', { key: 'g' + tick.value, x1: layout.x0, y1: tick.y, x2: layout.x1, y2: tick.y, className: 'dsv-ct-grid' }));
+        children.push(h('text', { key: 't' + tick.value, x: layout.x0 - 6, y: tick.y + 3.5, 'text-anchor': 'end', className: 'dsv-ct-tick' }, tick.label));
+      }
+      if (layout.zeroY !== null) {
+        children.push(h('line', { key: 'zero', x1: layout.x0, y1: layout.zeroY, x2: layout.x1, y2: layout.zeroY, className: 'dsv-ct-axis' }));
+      }
+      for (const label of layout.labels) {
+        if (!label.show) continue;
+        children.push(h('text', { key: 'c' + label.index, x: label.x, y: layout.labelY, 'text-anchor': 'middle', className: 'dsv-ct-cat' }, label.text));
+      }
+      if (chart.kind === 'bar') {
+        for (const bar of layout.bars) {
+          children.push(h('rect', { key: 'b' + bar.series + '-' + bar.index, x: bar.x, y: bar.y, width: bar.width, height: bar.height, fill: CHART_COLORS[bar.series % CHART_COLORS.length], className: 'dsv-ct-bar' }));
+        }
+      } else {
+        for (const line of layout.lines) {
+          const color = CHART_COLORS[line.series % CHART_COLORS.length];
+          for (let i = 0; i < line.segments.length; i++) {
+            children.push(h('polyline', { key: 'p' + line.series + '-' + i, points: line.segments[i].map((p) => p[0] + ',' + p[1]).join(' '), fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', className: 'dsv-ct-line' }));
+          }
+          for (const dot of line.dots) {
+            children.push(h('circle', { key: 'd' + line.series + '-' + dot.index, cx: dot.cx, cy: dot.cy, r: 3, fill: color, className: 'dsv-ct-dot' }));
+          }
+        }
+      }
+      const svg = h('svg', { viewBox: '0 0 ' + layout.width + ' ' + layout.height, className: 'dsv-chart-svg', preserveAspectRatio: 'xMidYMid meet', 'aria-hidden': true, focusable: 'false' }, children);
+      const hotspots = layout.hotspots.map((spot) => chartHotspot(chart, spot, layout.width, layout.height));
+      return h('div', { className: 'dsv-chart-plot' }, svg, hotspots);
+    }
+
+    /** A horizontal-bars body, from hbarLayout geometry. */
+    function hbarChartBody(chart, layout) {
+      const children = [];
+      for (const tick of layout.ticks) {
+        if (!tick.show) continue;
+        children.push(h('line', { key: 'g' + tick.value, x1: tick.x, y1: layout.top, x2: tick.x, y2: layout.bottom, className: 'dsv-ct-grid' }));
+        children.push(h('text', { key: 't' + tick.value, x: tick.x, y: layout.axisY + 14, 'text-anchor': 'middle', className: 'dsv-ct-tick' }, tick.label));
+      }
+      children.push(h('line', { key: 'zero', x1: layout.zeroX, y1: layout.top, x2: layout.zeroX, y2: layout.bottom, className: 'dsv-ct-axis' }));
+      for (const row of layout.rows) {
+        children.push(h('text', { key: 'c' + row.index, x: layout.x0 - 8, y: row.y + row.height / 2 + 3.5, 'text-anchor': 'end', className: 'dsv-ct-cat' }, row.label));
+        for (const bar of row.bars) {
+          children.push(h('rect', { key: 'b' + bar.series + '-' + row.index, x: bar.x, y: bar.y, width: bar.width, height: bar.height, fill: CHART_COLORS[bar.series % CHART_COLORS.length], className: 'dsv-ct-bar' }));
+        }
+        if (layout.single && row.bars.length === 1) {
+          const bar = row.bars[0];
+          const after = bar.end < layout.x1 - 48;
+          children.push(h('text', {
+            key: 'v' + row.index,
+            x: after ? bar.end + 6 : bar.end - 6,
+            y: row.y + row.height / 2 + 3.5,
+            'text-anchor': after ? 'start' : 'end',
+            className: 'dsv-ct-val',
+          }, withUnit(bar.value, chart.unit)));
+        }
+      }
+      const svg = h('svg', { viewBox: '0 0 ' + layout.width + ' ' + layout.height, className: 'dsv-chart-svg', preserveAspectRatio: 'xMidYMid meet', 'aria-hidden': true, focusable: 'false' }, children);
+      const hotspots = layout.hotspots.map((spot) => chartHotspot(chart, spot, layout.width, layout.height));
+      return h('div', { className: 'dsv-chart-plot' }, svg, hotspots);
+    }
+
+    /** A donut body: ring slices plus the legend with every value. */
+    function donutChartBody(chart, layout) {
+      const slices = [];
+      for (const slice of layout.slices) {
+        if (slice.path === null) continue;
+        slices.push(h('path', {
+          key: 's' + slice.index,
+          d: slice.path,
+          fill: CHART_COLORS[slice.index % CHART_COLORS.length],
+          className: 'dsv-ct-slice',
+          tabIndex: 0,
+          'aria-label': chart.categories[slice.index] + ': ' + withUnit(slice.value, chart.unit) + ' (' + chartPercent(slice.percent) + ')',
+        }));
+      }
+      const svg = h('svg', { viewBox: '0 0 ' + layout.size + ' ' + layout.size, className: 'dsv-ct-donut-svg' }, slices);
+      const legend = layout.slices.map((slice) => h('div', { key: 'r' + slice.index, className: 'dsv-ct-drow' },
+        h('span', { className: 'dsv-ct-swatch', style: { background: CHART_COLORS[slice.index % CHART_COLORS.length] } }),
+        h('span', { className: 'dsv-ct-dname' }, chart.categories[slice.index]),
+        h('span', { className: 'dsv-ct-dval' }, withUnit(slice.value, chart.unit))));
+      return h('div', { className: 'dsv-ct-donut' }, svg, h('div', { className: 'dsv-ct-donut-legend' }, legend));
+    }
+
+    /** The chart figure: title, legend, and one body per kind. */
+    function ChartView(props) {
+      const chart = props.chart;
+      const layout = chartLayout(chart);
+      const title = typeof chart.title === 'string' && chart.title.trim() !== '' ? chart.title.slice(0, 80) : null;
+      const multi = chart.series.length > 1;
+      const head = [];
+      if (layout.kind !== 'donut' && multi) {
+        for (let s = 0; s < chart.series.length; s++) {
+          head.push(h(
+            'span',
+            { key: 'k' + s, className: 'dsv-ct-key' },
+            h('span', {
+              className: layout.kind === 'line' ? 'dsv-ct-swatch dsv-ct-swatch-line' : 'dsv-ct-swatch',
+              style: { background: CHART_COLORS[s % CHART_COLORS.length] },
+            }),
+            chart.series[s].name === undefined ? null : h('span', null, chart.series[s].name),
+          ));
+        }
+      }
+      if (typeof chart.unit === 'string' && chart.unit !== '' && layout.kind !== 'donut' && !(layout.kind === 'hbar' && !multi)) {
+        head.push(h('span', { key: 'unit', className: 'dsv-ct-unit' }, chart.unit));
+      }
+      return h(
+        'figure',
+        { className: 'dsv-chart', 'data-kind': layout.kind },
+        title === null ? null : h('div', { className: 'dsv-chart-title' }, title),
+        head.length === 0 ? null : h('div', { className: 'dsv-chart-head' }, head),
+        h('div', { className: 'dsv-chart-body' },
+          layout.kind === 'donut' ? donutChartBody(chart, layout)
+            : layout.kind === 'hbar' ? hbarChartBody(chart, layout)
+              : xyChartBody(chart, layout)),
+      );
+    }
+
+    /**
+     * One dsh-ui Markdown fence: a chart when the body parses to exactly one
+     * chart object, a text-free placeholder while that chart still streams,
+     * and the original code block for everything else.
+     */
+    function ChartFenceLayer(props) {
+      const t = typeof props.t === 'function' ? props.t : function (key) { return key; };
+      try {
+        const parsed = parseDshUiChart(props.code, { streaming: Boolean(props.streaming) });
+        if (parsed.status === 'ok') {
+          return h(
+            VisualBoundary,
+            { fallback: t('boundary'), fallbackHint: t('failedHint') },
+            h(ChartView, { chart: parsed.chart }),
+          );
+        }
+        if (parsed.status === 'incomplete') {
+          return h('div', { className: 'dsv-chart-skeleton', 'aria-busy': true });
+        }
+      } catch (error) {
+        console.error('[dsh-visualizer] chart fence failed:', error);
+      }
+      return props.children;
+    }
+
     /** Install the card stylesheet once and drop it again on teardown. */
     function installStyles() {
       const tagId = 'dsh-visualizer/card';
@@ -904,6 +1648,15 @@ window.__ModuleLoader__.load({
             );
           });
         }, 'dsh-visualizer: visual row');
+
+        ctx.effect(function () {
+          return ctx.slots.inject(FENCE, function () {
+            return ctx.slots.register(
+              { name: FENCE, key: FENCE_KEY, id: 'dsh-visualizer/fence/dsh-ui', locale: NS },
+              ChartFenceLayer,
+            );
+          });
+        }, 'dsh-visualizer: chart fence');
       },
     };
   },

@@ -1,6 +1,6 @@
 {
   "name": "dsh-visual-output",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "description": "Renders model-authored SVG visuals, data charts, UI cards, and Mermaid diagrams inline in DeepSeek Harness conversations.",
   "icon": "./icon.svg",

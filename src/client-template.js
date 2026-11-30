@@ -16,6 +16,16 @@
  *    VisualCard at the fence position, an unparsed streaming body shows the
  *    preparing skeleton, and a settled invalid body returns children
  *    untouched. meta, when the host passes it, is the fence's title.
+ *  - The dsh-ui fence has two layers: this card layer (order -100, outermost)
+ *    and the chart layer (order 0, inner). A body that parses to component
+ *    objects renders as a component card here; a top-level chart object, an
+ *    unidentified body, and every over-limit body fall through to the inner
+ *    layers by rendering props.children. A body that names a component but
+ *    cannot parse renders the raw source with a resend button; the resend
+ *    click and the options/confirm answers are sent as user messages through
+ *    ctx.sessions.binding(sessionId).session.prompt, the same face the shipped
+ *    conversation service uses; a host without that binding degrades to
+ *    copying the reply text to the clipboard.
  *  - Owner props: phase, block.time, block.isError, block.args.text(key),
  *    block.args.value(key), block.args.complete(key), block.args.stringLength(key).
  *  - ctx.locale.register / bind, ctx.effect.
@@ -34,6 +44,8 @@ window.__ModuleLoader__.load({
     /*__NORMALIZE__*/
 
     /*__CHART__*/
+
+    /*__CARDS__*/
 
     const NS = 'dsh-visualizer';
     const SLOT = 'tool.call.toolview';
@@ -70,6 +82,13 @@ window.__ModuleLoader__.load({
       noPayload: '没有收到 SVG 内容。',
       notRendered: '这张图未被接受，因此没有显示。',
       boundary: '这张图无法显示。',
+      cardAnswered: '已回答',
+      cardExpired: '已过期',
+      cardWaiting: '等待回答',
+      cardSingle: '单选',
+      cardMulti: '多选',
+      cardSubmit: '提交选择',
+      cardResend: '让它重发',
     };
     const en = {
       untitled: 'Visual',
@@ -81,6 +100,13 @@ window.__ModuleLoader__.load({
       noPayload: 'No SVG payload was received.',
       notRendered: 'This visual was rejected, so it was not shown.',
       boundary: 'This visual could not be displayed.',
+      cardAnswered: 'Answered',
+      cardExpired: 'Expired',
+      cardWaiting: 'Awaiting answer',
+      cardSingle: 'Single choice',
+      cardMulti: 'Multi-select',
+      cardSubmit: 'Submit choices',
+      cardResend: 'Ask it to resend',
     };
 
     const CSS = [
@@ -146,6 +172,140 @@ window.__ModuleLoader__.load({
       '.dsv-ct-dname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.dsv-ct-dval{margin-left:auto;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;white-space:nowrap}',
       '.dsv-chart-skeleton{min-height:220px;background:var(--dsw-alias-bg-layer-2);border-radius:var(--dsw-radius-md,8px)}',
+      '.dsv-cards{display:flex;flex-direction:column;margin:6px 0;border:.5px solid var(--dsw-alias-border-l1);',
+      'border-radius:var(--dsw-radius-lg,10px);background:var(--dsw-alias-bg-layer-1,#fff);overflow:hidden}',
+      '.dsv-cards-title{padding:10px 12px 0;color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size-secondary,13px);',
+      'line-height:20px;font-weight:600;overflow-wrap:anywhere}',
+      '.dsv-cards-body{padding:8px 12px 10px;display:flex;flex-direction:column;min-width:0}',
+      '.dsv-cards-skeleton{min-height:140px;margin:6px 0;background:var(--dsw-alias-bg-layer-2);border-radius:var(--dsw-radius-md,8px)}',
+      '.dsv-cards-source{margin:8px 12px;padding:10px 12px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);',
+      'border-radius:var(--dsw-radius-md,8px);font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.55;',
+      'color:var(--dsw-alias-label-secondary);white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto}',
+      '.dsv-cards-resend{align-self:flex-start;margin:0 12px 12px;border:1px solid color-mix(in oklab,var(--dsw-alias-brand-primary) 55%,transparent);',
+      'color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-1,#fff);border-radius:var(--dsw-radius-md,8px);',
+      'padding:6px 16px;font:inherit;font-size:13px;cursor:pointer}',
+      '.dsv-cards-resend:disabled{opacity:.55;cursor:default}',
+      '.dsv-cards-resend:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+      '.dsvc-tone-good{--dsvc-c:var(--dsw-alias-state-success-primary)}',
+      '.dsvc-tone-warn{--dsvc-c:var(--dsw-alias-state-warn-primary)}',
+      '.dsvc-tone-bad{--dsvc-c:var(--dsw-alias-state-error-primary)}',
+      '.dsvc-tone-info{--dsvc-c:var(--dsw-alias-state-business-primary)}',
+      '.dsvc-tone-muted{--dsvc-c:var(--dsw-alias-label-secondary)}',
+      '.dsvc-stack{display:flex;flex-direction:column;gap:12px;min-width:0}',
+      '.dsvc-row{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}',
+      '.dsvc-row-cell{flex:1 1 var(--dsvc-minw,160px);min-width:0}',
+      '.dsvc-text{font-size:var(--dsh-content-font-size-secondary,14px);color:var(--dsw-alias-label-primary);line-height:22px;overflow-wrap:anywhere}',
+      '.dsvc-text p{margin:0 0 6px}.dsvc-text p:last-child{margin-bottom:0}',
+      '.dsvc-text b{font-weight:600}',
+      '.dsvc-text code{font-family:ui-monospace,Consolas,monospace;font-size:.86em;background:var(--dsw-alias-markdown-inline-code);padding:1px 5px;border-radius:5px}',
+      '.dsvc-text mark{background:color-mix(in oklab,var(--dsw-alias-state-warn-primary) 25%,transparent);color:inherit;padding:0 3px;border-radius:3px}',
+      '.dsvc-text.dsvc-tone-good{color:var(--dsw-alias-state-success-primary)}',
+      '.dsvc-text.dsvc-tone-warn{color:var(--dsw-alias-state-warn-primary)}',
+      '.dsvc-text.dsvc-tone-bad{color:var(--dsw-alias-state-error-primary)}',
+      '.dsvc-text.dsvc-tone-info{color:var(--dsw-alias-state-business-primary)}',
+      '.dsvc-text.dsvc-tone-muted{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
+      '.dsvc-metric{padding:2px 0}',
+      '.dsvc-metric-lbl{display:flex;align-items:center;gap:6px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);',
+      'white-space:nowrap;overflow:hidden}',
+      '.dsvc-metric-lbl-t{min-width:0;overflow:hidden;text-overflow:ellipsis}',
+      '.dsvc-metric-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsvc-c,var(--dsw-alias-label-primary))}',
+      '.dsvc-metric-val{margin-top:4px;font-size:26px;font-weight:600;letter-spacing:-.01em;line-height:1.15;',
+      'color:var(--dsvc-c,var(--dsw-alias-label-primary));font-variant-numeric:tabular-nums;overflow-wrap:anywhere}',
+      '.dsvc-metric-unit{font-size:14px;font-weight:400;color:var(--dsw-alias-label-secondary);margin-left:2px}',
+      '.dsvc-metric-cap{margin-top:4px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-caption);',
+      'display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+      '.dsvc-chart{min-width:0}',
+      '.dsvc-chart-note{margin-top:6px;padding-top:6px;border-top:1px dashed var(--dsw-alias-border-l1);font-size:11px;',
+      'color:var(--dsw-alias-label-caption);font-variant-numeric:tabular-nums}',
+      '.dsvc-steps{display:flex;flex-direction:column}',
+      '.dsvc-step{display:flex;gap:12px}',
+      '.dsvc-step-rail{display:flex;flex-direction:column;align-items:center}',
+      '.dsvc-step-g{width:22px;height:22px;border-radius:50%;flex:none;display:grid;place-items:center;',
+      'border:2px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-primary-inverted);background:var(--dsw-alias-bg-layer-2)}',
+      '.dsvc-step-g-dot{width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-brand-primary)}',
+      '.dsvc-step-g.done{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}',
+      '.dsvc-step-g.current{border-color:var(--dsw-alias-brand-primary);background:color-mix(in oklab,var(--dsw-alias-brand-primary) 10%,transparent)}',
+      '.dsvc-step-g.failed{background:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}',
+      '.dsvc-step-ln{width:2px;flex:1;background:var(--dsw-alias-border-l1);min-height:14px;margin:2px 0}',
+      '.dsvc-step-ln.done{background:var(--dsw-alias-brand-primary)}',
+      '.dsvc-step-bd{flex:1;padding-bottom:12px;min-width:0}',
+      '.dsvc-steps .dsvc-step:last-child .dsvc-step-bd{padding-bottom:2px}',
+      '.dsvc-step-l{font-size:14px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary)}',
+      '.dsvc-step-l.current{color:var(--dsw-alias-brand-primary)}',
+      '.dsvc-step-l.failed{color:var(--dsw-alias-state-error-primary)}',
+      '.dsvc-step-d{font-size:12px;line-height:18px;color:var(--dsw-alias-label-caption);margin-top:1px}',
+      '.dsvc-callout{display:flex;gap:10px;padding:11px 13px;border-radius:var(--dsw-radius-md,8px);font-size:13px;line-height:20px;',
+      'align-items:flex-start;color:var(--dsw-alias-label-primary);',
+      'background:color-mix(in oklab,var(--dsvc-c,var(--dsw-alias-state-business-primary)) 8%,transparent);',
+      'border:.5px solid color-mix(in oklab,var(--dsvc-c,var(--dsw-alias-state-business-primary)) 22%,transparent)}',
+      '.dsvc-callout-ic{flex:none;display:inline-flex;color:var(--dsvc-c,var(--dsw-alias-state-business-primary));margin-top:2px}',
+      '.dsvc-callout-tt{font-weight:600;margin-bottom:2px}',
+      '.dsvc-callout-ct{color:var(--dsw-alias-label-secondary)}',
+      '.dsvc-callout-ct p{margin:0 0 4px}.dsvc-callout-ct p:last-child{margin:0}',
+      '.dsvc-compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}',
+      '.dsvc-compare-col{background:var(--dsw-alias-bg-layer-2);border-radius:var(--dsw-radius-md,8px);padding:12px;border:1px solid transparent;min-width:0}',
+      '.dsvc-compare-col.rec{border-color:var(--dsw-alias-brand-primary)}',
+      '.dsvc-compare-hd{display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap}',
+      '.dsvc-compare-t{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary)}',
+      '.dsvc-compare-badge{font-size:10.5px;border-radius:99px;padding:1px 8px;color:var(--dsw-alias-brand-primary);',
+      'background:color-mix(in oklab,var(--dsw-alias-brand-primary) 12%,transparent);',
+      'border:1px solid color-mix(in oklab,var(--dsw-alias-brand-primary) 40%,transparent)}',
+      '.dsvc-compare-rw{display:flex;justify-content:space-between;gap:8px;padding:5px 0;font-size:12px;line-height:18px;',
+      'border-top:1px solid var(--dsw-alias-border-l2)}',
+      '.dsvc-compare-col .dsvc-compare-rw:first-of-type{border-top:none}',
+      '.dsvc-compare-k{color:var(--dsw-alias-label-caption);min-width:0}',
+      '.dsvc-compare-v{font-weight:600;font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}',
+      '.dsvc-optcard{border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,8px);padding:6px;min-width:0}',
+      '.dsvc-opt-st{display:flex;align-items:center;gap:8px;padding:6px 10px 8px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
+      '.dsvc-opt-chip{flex:none;font-size:11px;border-radius:99px;padding:2px 10px;border:1px solid var(--dsw-alias-border-l1);',
+      'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary)}',
+      '.dsvc-opt-st.answered .dsvc-opt-chip{color:var(--dsw-alias-state-success-primary);border-color:color-mix(in oklab,var(--dsw-alias-state-success-primary) 45%,transparent)}',
+      '.dsvc-opt-st.waiting .dsvc-opt-chip{color:var(--dsw-alias-state-business-primary)}',
+      '.dsvc-opt-st.expired .dsvc-opt-chip{color:var(--dsw-alias-label-caption)}',
+      '.dsvc-opt-sum{color:var(--dsw-alias-label-primary);font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dsvc-optrow{display:flex;align-items:flex-start;gap:10px;width:100%;text-align:left;margin:4px 0;padding:11px 13px;min-width:0;',
+      'background:var(--dsw-alias-bg-layer-1,#fff);border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,8px);',
+      'color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer}',
+      '.dsvc-optrow:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-2)}',
+      '.dsvc-optrow:disabled{opacity:.55;cursor:default}',
+      '.dsvc-optrow:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+      '.dsvc-optrow.sel{border-color:var(--dsw-alias-brand-primary);background:color-mix(in oklab,var(--dsw-alias-brand-primary) 8%,transparent)}',
+      '.dsvc-opt-mk{width:18px;height:18px;border-radius:50%;border:2px solid var(--dsw-alias-border-l2);flex:none;margin-top:1px;',
+      'display:grid;place-items:center;color:var(--dsw-alias-label-primary-inverted)}',
+      '.dsvc-optrow.multi .dsvc-opt-mk{border-radius:6px}',
+      '.dsvc-optrow.sel .dsvc-opt-mk{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-brand-primary)}',
+      '.dsvc-opt-tx{flex:1;min-width:0}',
+      '.dsvc-opt-l{font-size:14px;line-height:20px}',
+      '.dsvc-opt-d{font-size:12px;line-height:18px;color:var(--dsw-alias-label-caption);margin-top:1px}',
+      '.dsvc-opt-submit{display:block;width:calc(100% - 4px);margin:6px 2px;border:none;cursor:pointer;',
+      'background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-on-color);border-radius:var(--dsw-radius-md,8px);',
+      'padding:9px;font:inherit;font-size:13px;font-weight:600}',
+      '.dsvc-opt-submit:disabled{opacity:.5;cursor:default}',
+      '.dsvc-opt-submit:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+      '.dsvc-freetxt{display:flex;gap:8px;margin:6px 0;padding:0 2px}',
+      '.dsvc-freetxt-input{flex:1;min-width:0;background:var(--dsw-alias-bg-layer-1,#fff);border:1px solid var(--dsw-alias-border-l1);',
+      'border-radius:var(--dsw-radius-md,8px);padding:9px 12px;color:var(--dsw-alias-label-primary);font:inherit;font-size:14px}',
+      '.dsvc-freetxt-input:focus{outline:none;border-color:var(--dsw-alias-brand-primary)}',
+      '.dsvc-freetxt-btn{border:none;cursor:pointer;background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-on-color);',
+      'border-radius:var(--dsw-radius-md,8px);padding:0 16px;font:inherit;font-size:13px;font-weight:600}',
+      '.dsvc-freetxt-btn:disabled{opacity:.5;cursor:default}',
+      '.dsvc-freetxt-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+      '.dsvc-confirm{display:flex;gap:10px;align-items:center}',
+      '.dsvc-confirm-cf{flex:1;border:none;cursor:pointer;background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-on-color);',
+      'border-radius:var(--dsw-radius-md,8px);padding:11px;font:inherit;font-weight:600;font-size:14px}',
+      '.dsvc-confirm-cc{border:1px solid var(--dsw-alias-border-l1);cursor:pointer;background:var(--dsw-alias-bg-layer-1,#fff);',
+      'border-radius:var(--dsw-radius-md,8px);padding:11px 16px;color:var(--dsw-alias-label-secondary);font:inherit;font-size:14px}',
+      '.dsvc-confirm-cf:disabled,.dsvc-confirm-cc:disabled{opacity:.5;cursor:default}',
+      '.dsvc-confirm-cf:focus-visible,.dsvc-confirm-cc:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+      '.dsvc-confirm-done{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}',
+      '.dsvc-confirm-chip{font-size:11px;color:var(--dsw-alias-state-success-primary);border-radius:99px;padding:2px 10px;',
+      'border:1px solid color-mix(in oklab,var(--dsw-alias-state-success-primary) 45%,transparent)}',
+      '.dsvc-confirm-done.waiting .dsvc-confirm-chip{color:var(--dsw-alias-label-caption);border-color:var(--dsw-alias-border-l1)}',
+      '.dsvc-skip{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:var(--dsw-radius-sm,6px);',
+      'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}',
+      '.dsvc-skip-broken{border-left:2px solid var(--dsw-alias-state-warn-primary)}',
+      '.dsvc-skip-name{font-family:ui-monospace,Consolas,monospace;font-size:11px;border:1px dashed var(--dsw-alias-border-l2);border-radius:5px;padding:1px 6px}',
+      '@media (max-width:560px){.dsvc-compare{grid-template-columns:1fr 1fr}.dsvc-metric-val{font-size:22px}}',
     ].join('');
 
     /** Read one string argument; a streaming view answers a prefix and never throws. */
@@ -552,6 +712,623 @@ window.__ModuleLoader__.load({
       return props.children;
     }
 
+
+    /** The fixed message the resend button injects as a user message. */
+    const RESEND_MESSAGE = '这块 dsh-ui 卡片无法解析，请修正 JSON 后重发';
+
+    /**
+     * Copy one reply receipt to the clipboard when the session channel is
+     * unavailable, so the user can still paste the answer as a message.
+     * @param {string} text the reply text
+     * @returns {boolean} whether the clipboard write was dispatched
+     */
+    function copyReceipt(text) {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard
+          && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch (error) {
+        // Clipboard access is best-effort; the card stays actionable.
+      }
+      return false;
+    }
+
+    /**
+     * The session channel for card answers: prompt() on the bound session,
+     * the same face the shipped conversation service uses for sends. The
+     * browser is the owning peer, so no further permission gate applies.
+     * @param {object} ctx the client plugin context with the sessions service
+     * @returns {function(string, string, string): boolean} sendReply(sessionId, text, placement)
+     */
+    function makeCardSender(ctx) {
+      return function sendCardReply(sessionId, text, placement) {
+        try {
+          const binding = ctx.sessions && typeof ctx.sessions.binding === 'function'
+            ? ctx.sessions.binding(sessionId)
+            : undefined;
+          const session = binding && binding.session;
+          if (session && typeof session.prompt === 'function') {
+            const outcome = session.prompt(
+              [{ type: 'text', text: text }],
+              placement === 'steer' ? 'steer' : 'queue',
+            );
+            if (outcome && typeof outcome.then === 'function') {
+              outcome.then(function (result) {
+                if (!result || result.ok !== true) {
+                  console.error('[dsh-visualizer] card reply was not accepted');
+                }
+              }, function (error) {
+                console.error('[dsh-visualizer] card reply failed:', error);
+              });
+            }
+            return true;
+          }
+        } catch (error) {
+          console.error('[dsh-visualizer] card reply failed:', error);
+        }
+        return false;
+      };
+    }
+
+    function toneClass(tone) {
+      return tone ? ' dsvc-tone-' + tone : '';
+    }
+
+    /** A small check glyph for selected options and finished steps. */
+    function svgCheck() {
+      return h(
+        'svg',
+        { viewBox: '0 0 16 16', width: 11, height: 11, focusable: 'false', 'aria-hidden': true },
+        h('path', {
+          d: 'M3.5 8.5 6.5 11.5 12.5 4.5',
+          fill: 'none', stroke: 'currentColor', 'stroke-width': 2,
+          'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+        }),
+      );
+    }
+
+    /** A small cross glyph for failed steps. */
+    function svgCross() {
+      return h(
+        'svg',
+        { viewBox: '0 0 16 16', width: 11, height: 11, focusable: 'false', 'aria-hidden': true },
+        h('path', {
+          d: 'M4.5 4.5 11.5 11.5 M11.5 4.5 4.5 11.5',
+          fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round',
+        }),
+      );
+    }
+
+    /** The callout icon for one tone: information, check, warning, or cross. */
+    function calloutIcon(tone) {
+      if (tone === 'good') return svgCheck();
+      if (tone === 'bad') return svgCross();
+      if (tone === 'warn') {
+        return h(
+          'svg',
+          { viewBox: '0 0 16 16', width: 15, height: 15, focusable: 'false', 'aria-hidden': true },
+          h('path', {
+            d: 'M8 2.2 14.6 13.4 H1.4 Z',
+            fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linejoin': 'round',
+          }),
+          h('line', { x1: 8, y1: 6.2, x2: 8, y2: 9.6, stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linecap': 'round' }),
+          h('circle', { cx: 8, cy: 11.4, r: 0.9, fill: 'currentColor' }),
+        );
+      }
+      return h(
+        'svg',
+        { viewBox: '0 0 16 16', width: 15, height: 15, focusable: 'false', 'aria-hidden': true },
+        h('circle', { cx: 8, cy: 8, r: 6.6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }),
+        h('circle', { cx: 8, cy: 5.2, r: 1, fill: 'currentColor' }),
+        h('line', { x1: 8, y1: 7.6, x2: 8, y2: 11.4, stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linecap': 'round' }),
+      );
+    }
+
+    /** The numeric truncation note under an embedded chart: kept/total pairs. */
+    function noteTexts(notes) {
+      return notes.map(function (note) {
+        return note.kept + '/' + note.total;
+      });
+    }
+
+    function noteAria(notes) {
+      return notes.map(function (note) {
+        return (note.kind === 'points' ? '数据点' : '序列') + ' ' + note.kept + '/' + note.total;
+      }).join('，');
+    }
+
+    /** One metric value split into prefix, number, and unit for styling. */
+    function splitMetricValue(value) {
+      const match = String(value).match(/^\s*([^\d\s]{0,2})\s*([-+−]?\d[\d,]*(?:\.\d+)?)\s*(%|‰|[A-Za-z]{1,3}|[一-鿿]{1,2})?\s*$/);
+      if (!match) return null;
+      return { pre: match[1] || '', num: match[2], unit: match[3] || '' };
+    }
+
+    /** Inline tokens of one paragraph as React children, breaking lines. */
+    function renderTokens(tokens) {
+      const out = [];
+      tokens.forEach(function (token, index) {
+        if (token.kind === 'text') {
+          const parts = token.text.split('\n');
+          parts.forEach(function (part, partIndex) {
+            if (partIndex > 0) out.push(h('br', { key: 'br' + index + '-' + partIndex }));
+            if (part !== '') out.push(part);
+          });
+          return;
+        }
+        const tag = token.kind === 'bold' ? 'b' : token.kind === 'code' ? 'code' : 'mark';
+        out.push(h(tag, { key: 't' + index }, token.text));
+      });
+      return out;
+    }
+
+    /** dsh-ui text as paragraphs with inline markup. */
+    function renderParagraphs(text) {
+      return textParagraphs(text).map(function (paragraph, index) {
+        return h('p', { key: 'p' + index }, renderTokens(paragraph.tokens));
+      });
+    }
+
+    function CardText(props) {
+      const node = props.node;
+      return h('div', { className: 'dsvc-text' + toneClass(node.tone) }, renderParagraphs(node.text));
+    }
+
+    function CardMetric(props) {
+      const node = props.node;
+      const split = splitMetricValue(node.value);
+      const valueChildren = [];
+      if (split !== null) {
+        if (split.pre !== '') valueChildren.push(split.pre);
+        valueChildren.push(split.num);
+        if (split.unit !== '') {
+          valueChildren.push(h('span', { key: 'u', className: 'dsvc-metric-unit' }, split.unit));
+        }
+      } else {
+        valueChildren.push(node.value);
+      }
+      return h(
+        'div',
+        { className: 'dsvc-metric' + toneClass(node.tone) },
+        h(
+          'div',
+          { className: 'dsvc-metric-lbl' },
+          node.tone === null ? null : h('span', { className: 'dsvc-metric-dot', 'aria-hidden': true }),
+          h('span', { className: 'dsvc-metric-lbl-t' }, node.label),
+        ),
+        h.apply(null, ['div', { className: 'dsvc-metric-val' }].concat(valueChildren)),
+        node.caption === null ? null : h('div', { className: 'dsvc-metric-cap' }, node.caption),
+      );
+    }
+
+    /** One chart embedded in a card, reusing the chart renderer. */
+    function CardChart(props) {
+      const node = props.node;
+      const notes = noteTexts(node.notes);
+      return h(
+        'div',
+        { className: 'dsvc-chart' },
+        h(ChartView, { chart: node.chart }),
+        notes.length === 0 ? null : h(
+          'div',
+          { className: 'dsvc-chart-note', 'aria-label': noteAria(node.notes) },
+          notes.join('，'),
+        ),
+      );
+    }
+
+    function stepGlyph(status) {
+      const glyph = status === 'done' ? svgCheck() : status === 'failed' ? svgCross()
+        : status === 'current' ? h('span', { className: 'dsvc-step-g-dot' }) : null;
+      return h('span', { className: 'dsvc-step-g ' + status, 'aria-hidden': true }, glyph);
+    }
+
+    function CardSteps(props) {
+      const node = props.node;
+      return h(
+        'div',
+        { className: 'dsvc-steps' },
+        node.items.map(function (item, index) {
+          const last = index === node.items.length - 1;
+          return h(
+            'div',
+            { key: 's' + index, className: 'dsvc-step' },
+            h(
+              'div',
+              { className: 'dsvc-step-rail' },
+              stepGlyph(item.status),
+              last ? null : h('div', { className: 'dsvc-step-ln' + (item.status === 'done' ? ' done' : '') }),
+            ),
+            h(
+              'div',
+              { className: 'dsvc-step-bd' },
+              h('div', { className: 'dsvc-step-l ' + item.status }, item.label),
+              item.detail === null ? null : h('div', { className: 'dsvc-step-d' }, item.detail),
+            ),
+          );
+        }),
+      );
+    }
+
+    function CardCallout(props) {
+      const node = props.node;
+      return h(
+        'div',
+        { className: 'dsvc-callout' + toneClass(node.tone), role: 'note' },
+        h('span', { className: 'dsvc-callout-ic' }, calloutIcon(node.tone)),
+        h(
+          'div',
+          { className: 'dsvc-callout-bd' },
+          node.title === null ? null : h('div', { className: 'dsvc-callout-tt' }, node.title),
+          h('div', { className: 'dsvc-callout-ct' }, renderParagraphs(node.text)),
+        ),
+      );
+    }
+
+    function CardCompare(props) {
+      const node = props.node;
+      return h(
+        'div',
+        { className: 'dsvc-compare' },
+        node.items.map(function (item, index) {
+          const recommended = item.badge === '推荐' || item.badge === '热门';
+          return h(
+            'div',
+            { key: 'col' + index, className: 'dsvc-compare-col' + (recommended ? ' rec' : '') },
+            h(
+              'div',
+              { className: 'dsvc-compare-hd' },
+              h('span', { className: 'dsvc-compare-t' }, item.title),
+              item.badge === null ? null : h('span', { className: 'dsvc-compare-badge' }, item.badge),
+            ),
+            item.rows.map(function (row, rowIndex) {
+              return h(
+                'div',
+                { key: 'r' + rowIndex, className: 'dsvc-compare-rw' },
+                h('span', { className: 'dsvc-compare-k' }, row[0]),
+                h('span', { className: 'dsvc-compare-v' }, row[1]),
+              );
+            }),
+          );
+        }),
+      );
+    }
+
+    /**
+     * Whether the session the card lives in is generating right now. Call this
+     * only while rendering: it forwards to the owner's useSession hook, which
+     * is invalid outside React's render phase.
+     */
+    function useRunning(props) {
+      const useSession = typeof props.useSession === 'function' ? props.useSession : null;
+      if (useSession === null) return false;
+      return Boolean(useSession(function (snapshot) {
+        return snapshot !== null && typeof snapshot === 'object' && snapshot.running === true;
+      }));
+    }
+
+    /**
+     * Send one answer through the session channel, with the clipboard as the
+     * fallback, and report whether the user will see it delivered. The running
+     * flag is captured during render, never read through a hook here: this
+     * runs inside click handlers, outside React's render phase.
+     */
+    function deliverAnswer(props, text) {
+      let delivered = typeof props.sendReply === 'function'
+        ? props.sendReply(props.sessionId, text, props.running === true ? 'steer' : 'queue')
+        : false;
+      if (!delivered) delivered = copyReceipt(text);
+      return delivered;
+    }
+
+    function CardOptions(props) {
+      const node = props.node;
+      const t = props.t;
+      const selection = React.useState([]);
+      const selected = selection[0];
+      const setSelection = selection[1];
+      const freetext = React.useState('');
+      const freetextValue = freetext[0];
+      const setFreetext = freetext[1];
+      const answered = React.useState(null);
+      const answer = answered[0];
+      const setAnswered = answered[1];
+      const interactive = props.streaming !== true && answer === null && props.expired !== true;
+      const mode = props.expired === true ? 'expired' : props.streaming === true ? 'waiting'
+        : answer !== null ? 'answered' : 'live';
+      const chip = mode === 'waiting' ? t('cardWaiting')
+        : mode === 'answered' ? t('cardAnswered')
+          : mode === 'expired' ? t('cardExpired')
+            : node.multi ? t('cardMulti') : t('cardSingle');
+
+      function submitAnswer(picks, other) {
+        const reply = cardReplyText({ title: props.replyTitle, picks: picks, other: other });
+        if (reply === null) return;
+        if (deliverAnswer(props, reply)) setAnswered({ picks: picks, other: other || null });
+      }
+
+      function toggle(option) {
+        if (!interactive) return;
+        if (node.multi) {
+          setSelection(selected.indexOf(option.label) === -1
+            ? selected.concat([option.label])
+            : selected.filter(function (label) { return label !== option.label; }));
+          return;
+        }
+        setSelection([option.label]);
+        if (!node.freetext) submitAnswer([option.label], null);
+      }
+
+      const summary = answer === null ? null
+        : answer.picks.concat(answer.other === null ? [] : [answer.other]).join('、');
+
+      return h(
+        'div',
+        { className: 'dsvc-optcard', 'data-state': mode },
+        h(
+          'div',
+          { className: 'dsvc-opt-st ' + mode },
+          h('span', { className: 'dsvc-opt-chip' }, chip),
+          summary === null ? null : h('span', { className: 'dsvc-opt-sum' }, summary),
+        ),
+        node.options.map(function (option, index) {
+          const isSelected = (answer !== null ? answer.picks : selected).indexOf(option.label) !== -1;
+          return h(
+            'button',
+            {
+              key: 'o' + index,
+              type: 'button',
+              className: 'dsvc-optrow' + (node.multi ? ' multi' : '') + (isSelected ? ' sel' : ''),
+              disabled: !interactive,
+              onClick: function () { toggle(option); },
+              'aria-pressed': isSelected,
+            },
+            h('span', { className: 'dsvc-opt-mk', 'aria-hidden': true }, isSelected ? svgCheck() : null),
+            h(
+              'span',
+              { className: 'dsvc-opt-tx' },
+              h('span', { className: 'dsvc-opt-l' }, option.label),
+              option.description === null ? null : h('span', { className: 'dsvc-opt-d' }, option.description),
+            ),
+          );
+        }),
+        node.multi && !node.freetext ? h(
+          'button',
+          {
+            type: 'button',
+            className: 'dsvc-opt-submit',
+            disabled: !interactive,
+            onClick: function () { submitAnswer(selected, null); },
+          },
+          t('cardSubmit'),
+        ) : null,
+        node.freetext ? h(
+          'div',
+          { className: 'dsvc-freetxt' },
+          h('input', {
+            className: 'dsvc-freetxt-input',
+            value: interactive ? freetextValue : (answer !== null && answer.other !== null ? answer.other : ''),
+            disabled: !interactive,
+            placeholder: node.freetextHint === null ? undefined : node.freetextHint,
+            onChange: function (event) {
+              setFreetext(typeof event.target === 'object' && event.target !== null ? event.target.value : '');
+            },
+          }),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsvc-freetxt-btn',
+              disabled: !interactive,
+              onClick: function () { submitAnswer(selected, freetextValue.trim()); },
+            },
+            t('cardSubmit'),
+          ),
+        ) : null,
+      );
+    }
+
+    function CardConfirm(props) {
+      const node = props.node;
+      const t = props.t;
+      const answered = React.useState(null);
+      const answer = answered[0];
+      const setAnswered = answered[1];
+      const interactive = props.streaming !== true && answer === null;
+
+      function choose(label) {
+        if (!interactive) return;
+        const reply = cardReplyText({ title: props.replyTitle, confirm: label });
+        if (reply === null) return;
+        if (deliverAnswer(props, reply)) setAnswered(label);
+      }
+
+      if (answer !== null) {
+        return h(
+          'div',
+          { className: 'dsvc-confirm-done answered' },
+          h('span', { className: 'dsvc-confirm-chip' }, t('cardAnswered')),
+          h('span', null, answer),
+        );
+      }
+      if (!interactive) {
+        return h(
+          'div',
+          { className: 'dsvc-confirm-done waiting' },
+          h('span', { className: 'dsvc-confirm-chip' }, t('cardWaiting')),
+        );
+      }
+      return h(
+        'div',
+        { className: 'dsvc-confirm' },
+        h(
+          'button',
+          { type: 'button', className: 'dsvc-confirm-cc', onClick: function () { choose(node.cancelLabel); } },
+          node.cancelLabel,
+        ),
+        h(
+          'button',
+          { type: 'button', className: 'dsvc-confirm-cf', onClick: function () { choose(node.confirmLabel); } },
+          node.confirmLabel,
+        ),
+      );
+    }
+
+    /** One skipped or damaged child: a gray row naming the component. */
+    function CardSkip(props) {
+      const node = props.node;
+      return h(
+        'div',
+        {
+          className: 'dsvc-skip' + (node.type === 'broken' ? ' dsvc-skip-broken' : ''),
+          role: 'note',
+          'aria-label': node.type === 'broken'
+            ? '损坏的 ' + (node.name || '组件') + '，已跳过'
+            : '不支持的组件 ' + (node.name || '值') + '，已跳过',
+        },
+        node.name === null ? null : h('span', { className: 'dsvc-skip-name' }, node.name),
+      );
+    }
+
+    const CARD_MIN_WIDTHS = { metric: '96px', chart: '260px', compare: '280px', options: '220px', confirm: '220px' };
+
+    function cardNodeProps(props) {
+      const copy = {};
+      for (const name of Object.keys(props)) {
+        if (name !== 'node') copy[name] = props[name];
+      }
+      return copy;
+    }
+
+    /** One normalized card node as React content. */
+    function CardNode(props) {
+      const node = props.node;
+      const shared = cardNodeProps(props);
+      switch (node.type) {
+        case 'stack':
+          return h(
+            'div',
+            { className: 'dsvc-stack' },
+            node.children.map(function (child, index) {
+              return h(CardNode, Object.assign({ key: 'c' + index, node: child }, shared));
+            }),
+          );
+        case 'row':
+          return h(
+            'div',
+            { className: 'dsvc-row' },
+            node.children.map(function (child, index) {
+              return h(
+                'div',
+                { key: 'w' + index, className: 'dsvc-row-cell', style: { '--dsvc-minw': CARD_MIN_WIDTHS[child.type] || '160px' } },
+                h(CardNode, Object.assign({ node: child }, shared)),
+              );
+            }),
+          );
+        case 'text':
+          return h(CardText, props);
+        case 'metric':
+          return h(CardMetric, props);
+        case 'chart':
+          return h(CardChart, props);
+        case 'steps':
+          return h(CardSteps, props);
+        case 'callout':
+          return h(CardCallout, props);
+        case 'compare':
+          return h(CardCompare, props);
+        case 'options':
+          return h(CardOptions, props);
+        case 'confirm':
+          return h(CardConfirm, props);
+        default:
+          return h(CardSkip, props);
+      }
+    }
+
+    /** The raw source of a body that named a component but cannot parse. */
+    function BrokenJsonCard(props) {
+      const t = props.t;
+      const sent = React.useState(false);
+      const isSent = sent[0];
+      const setSent = sent[1];
+      return h(
+        'figure',
+        { className: 'dsv-cards', 'data-state': 'broken' },
+        h('div', { className: 'dsv-cards-source' }, props.node.source),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'dsv-cards-resend',
+            disabled: isSent,
+            'aria-label': isSent ? '已请求重发' : '请求模型修正 JSON 后重发这块卡片',
+            onClick: function () {
+              if (isSent) return;
+              if (deliverAnswer(props, RESEND_MESSAGE)) setSent(true);
+            },
+          },
+          t('cardResend'),
+        ),
+      );
+    }
+
+    /**
+     * The whole component-card figure: a title row and the normalized node
+     * tree, with the interactive props threaded to the answer surfaces.
+     */
+    function CardView(props) {
+      const node = props.node;
+      if (node.type === 'broken-json') return h(BrokenJsonCard, props);
+      const shared = {
+        streaming: props.streaming === true,
+        expired: props.expired === true,
+        running: props.running === true,
+        sendReply: props.sendReply,
+        sessionId: props.sessionId,
+        t: props.t,
+        replyTitle: typeof node.title === 'string' ? node.title : '',
+      };
+      return h(
+        'figure',
+        { className: 'dsv-cards', 'data-state': 'ok' },
+        node.title === null ? null : h('div', { className: 'dsv-cards-title' }, node.title),
+        h(
+          'div',
+          { className: 'dsv-cards-body' },
+          h(CardNode, Object.assign({ node: node }, shared)),
+        ),
+      );
+    }
+
+    /**
+     * The outer dsh-ui fence layer: a body that parses to component objects
+     * renders as a card here; a top-level chart, an unidentified body, or an
+     * over-limit body falls through to the inner layers via props.children.
+     */
+    function CardFenceLayer(props) {
+      const t = typeof props.t === 'function' ? props.t : function (key) { return key; };
+      const running = useRunning(props);
+      try {
+        const parsed = parseDshUiCards(props.code, { streaming: Boolean(props.streaming) });
+        if (parsed.status === 'ok') {
+          return h(
+            VisualBoundary,
+            { fallback: t('boundary'), fallbackHint: t('failedHint') },
+            h(CardView, Object.assign({}, props, { node: parsed.node, t: t, running: running })),
+          );
+        }
+        if (parsed.status === 'incomplete') {
+          return h('div', { className: 'dsv-cards-skeleton', 'aria-busy': true });
+        }
+      } catch (error) {
+        console.error('[dsh-visualizer] card fence failed:', error);
+      }
+      return props.children;
+    }
+
     /** Lazy args view over one dsh-visual fence: the code block body is the payload. */
     function fenceArgs(code, title) {
       return {
@@ -618,7 +1395,7 @@ window.__ModuleLoader__.load({
 
     return {
       name: 'visualizer',
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'sessions'],
       apply(ctx) {
         ctx.effect(function () {
           return ctx.locale.register(NS, { zh: zh, en: en });
@@ -646,11 +1423,27 @@ window.__ModuleLoader__.load({
         ctx.effect(function () {
           return ctx.slots.inject(FENCE, function () {
             return ctx.slots.register(
-              { name: FENCE, key: FENCE_KEY, id: 'dsh-visualizer/fence/dsh-ui', locale: NS },
+              { name: FENCE, key: FENCE_KEY, id: 'dsh-visualizer/fence/dsh-ui', locale: NS, order: 0 },
               ChartFenceLayer,
             );
           });
         }, 'dsh-visualizer: chart fence');
+
+        const sendCardReply = makeCardSender(ctx);
+        const CardFenceRow = function CardFenceRow(props) {
+          return h(CardFenceLayer, Object.assign({}, props, { sendReply: sendCardReply }));
+        };
+
+        ctx.effect(function () {
+          return ctx.slots.inject(FENCE, function () {
+            return ctx.slots.register(
+              // Nested outside the chart layer: hoc layers nest by ascending
+              // order, lowest outermost, and the chart layer sits at 0.
+              { name: FENCE, key: FENCE_KEY, id: 'dsh-visualizer/fence/dsh-ui-cards', locale: NS, order: -100 },
+              CardFenceRow,
+            );
+          });
+        }, 'dsh-visualizer: card fence');
 
         ctx.effect(function () {
           return ctx.slots.inject(FENCE, function () {

@@ -727,6 +727,136 @@ test('an empty settled dsh-visual fence keeps the original code block', () => {
 });
 
 /**
+ * The host shape: the model writes the title as the line after the language
+ * word, so MarkdownDelegateFenceInfo delivers it inside code (the body
+ * without its closing newline) and leaves meta undefined; the layer must
+ * lift it off before the SVG parse. HOST_SVG is a real dsh-visual fence
+ * captured in this session.
+ */
+const HOST_TITLE = 'dsh-visualizer 迁移方案 · 目标架构';
+const HOST_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 580" font-family="-apple-system,'Segoe UI','PingFang SC',sans-serif">
+  <rect x="40" y="64" width="160" height="56" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="56" y="88" font-size="13" font-weight="600" fill="#1f2328">模型回复消息</text>
+  <text x="56" y="108" font-size="11" fill="#57606a">dsh-ui / mermaid 围栏</text>
+  <rect x="40" y="160" width="160" height="88" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="56" y="184" font-size="13" font-weight="600" fill="#1f2328">宿主 ChatView</text>
+  <text x="56" y="202" font-size="11" fill="#1f2328">markdown.fence slot</text>
+  <text x="56" y="218" font-size="11" fill="#1f2328">entryKey = 语言词</text>
+  <text x="56" y="234" font-size="11" fill="#57606a">宿主代码零改动</text>
+  <rect x="40" y="384" width="160" height="64" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="56" y="408" font-size="13" font-weight="600" fill="#1f2328">宿主原生层</text>
+  <text x="56" y="426" font-size="11" fill="#1f2328">math / diff / patch</text>
+  <text x="56" y="442" font-size="11" fill="#57606a">不迁移 · 不动</text>
+  <rect x="232" y="56" width="448" height="372" rx="8" fill="none" stroke="#d0d7de" stroke-dasharray="4 4"/>
+  <text x="248" y="78" font-size="11" fill="#57606a">dsh-visualizer 客户端半（新增=青 · 现有=蓝）</text>
+  <rect x="248" y="92" width="180" height="60" rx="8" fill="#f6f8fa" stroke="#0d9488"/>
+  <text x="264" y="114" font-size="13" font-weight="600" fill="#0d9488">CardFenceLayer 新增</text>
+  <text x="264" y="132" font-size="11" fill="#1f2328">key dsh-ui · order 靠前</text>
+  <text x="264" y="146" font-size="11" fill="#1f2328">12 组件 + tone + genui</text>
+  <rect x="248" y="168" width="180" height="60" rx="8" fill="#f6f8fa" stroke="#2563eb"/>
+  <text x="264" y="190" font-size="13" font-weight="600" fill="#2563eb">ChartFenceLayer 现有</text>
+  <text x="264" y="208" font-size="11" fill="#1f2328">key dsh-ui 级联兜底</text>
+  <text x="264" y="222" font-size="11" fill="#57606a">chart 已覆盖 · 不动</text>
+  <rect x="248" y="244" width="180" height="60" rx="8" fill="#f6f8fa" stroke="#0d9488"/>
+  <text x="264" y="266" font-size="13" font-weight="600" fill="#0d9488">MermaidFence 新增</text>
+  <text x="264" y="284" font-size="11" fill="#1f2328">key mermaid</text>
+  <text x="264" y="298" font-size="11" fill="#1f2328">CDN import · 离线显源码</text>
+  <rect x="248" y="320" width="180" height="44" rx="8" fill="#f6f8fa" stroke="#2563eb"/>
+  <text x="264" y="342" font-size="13" font-weight="600" fill="#2563eb">VisualFenceLayer 现有</text>
+  <text x="264" y="358" font-size="11" fill="#57606a">key dsh-visual · 不动</text>
+  <rect x="480" y="92" width="200" height="104" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="496" y="116" font-size="13" font-weight="600" fill="#1f2328">React 渲染</text>
+  <text x="496" y="134" font-size="11" fill="#1f2328">组件卡 / 图表 / 骨架屏</text>
+  <text x="496" y="150" font-size="11" fill="#1f2328">ErrorBoundary 兜底</text>
+  <text x="496" y="166" font-size="11" fill="#1f2328">主题跟随 CSS 变量</text>
+  <rect x="480" y="228" width="200" height="100" rx="8" fill="#f6f8fa" stroke="#0d9488"/>
+  <text x="496" y="252" font-size="13" font-weight="600" fill="#0d9488">交互回传 新增</text>
+  <text x="496" y="270" font-size="11" fill="#1f2328">options / confirm 点击</text>
+  <text x="496" y="286" font-size="11" fill="#1f2328">「让它重发」按钮</text>
+  <text x="496" y="302" font-size="11" fill="#1f2328">session.prompt 注入</text>
+  <text x="496" y="318" font-size="11" fill="#1f2328">[dsh-ui reply] 用户消息</text>
+  <rect x="480" y="448" width="200" height="76" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="496" y="472" font-size="13" font-weight="600" fill="#1f2328">宿主半 index.js 扩写</text>
+  <text x="496" y="490" font-size="11" fill="#1f2328">systemPrompt 增卡片/mermaid 指引</text>
+  <text x="496" y="506" font-size="11" fill="#57606a">visual_guide 工具不变</text>
+  <line x1="120" y1="120" x2="120" y2="156" stroke="#57606a" stroke-linecap="round"/>
+  <polygon points="116,150 124,150 120,160" fill="#57606a"/>
+  <line x1="200" y1="190" x2="246" y2="124" stroke="#57606a" stroke-linecap="round"/>
+  <polygon points="248,122 246,133 239,128" fill="#57606a"/>
+  <line x1="200" y1="215" x2="246" y2="272" stroke="#57606a" stroke-linecap="round"/>
+  <polygon points="248,274 239,264 245,269" fill="#57606a"/>
+  <line x1="200" y1="235" x2="246" y2="340" stroke="#57606a" stroke-linecap="round"/>
+  <polygon points="248,342 240,331 248,335" fill="#57606a"/>
+  <line x1="120" y1="248" x2="120" y2="380" stroke="#57606a" stroke-linecap="round"/>
+  <polygon points="116,374 124,374 120,384" fill="#57606a"/>
+  <text x="128" y="320" font-size="11" fill="#57606a">math / diff / patch</text>
+  <line x1="338" y1="152" x2="338" y2="166" stroke="#57606a" stroke-linecap="round"/>
+  <polygon points="334,158 342,158 338,168" fill="#57606a"/>
+  <text x="352" y="164" font-size="11" fill="#57606a">不认领时级联</text>
+  <line x1="428" y1="126" x2="474" y2="126" stroke="#57606a" stroke-linecap="round"/>
+  <polygon points="472,122 472,130 480,126" fill="#57606a"/>
+  <line x1="428" y1="198" x2="472" y2="182" stroke="#57606a" stroke-linecap="round"/>
+  <polygon points="480,180 472,187 469,179" fill="#57606a"/>
+  <line x1="428" y1="274" x2="476" y2="194" stroke="#57606a" stroke-linecap="round"/>
+  <polygon points="480,192 478,203 471,198" fill="#57606a"/>
+  <line x1="580" y1="196" x2="580" y2="222" stroke="#57606a" stroke-linecap="round"/>
+  <polygon points="576,218 584,218 580,228" fill="#57606a"/>
+  <polyline points="580,328 580,430 216,430 216,96 206,96" fill="none" stroke="#57606a" stroke-dasharray="4 4" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="202,96 212,91 212,101" fill="#57606a"/>
+  <text x="280" y="446" font-size="11" fill="#57606a">注入 [dsh-ui reply] 用户消息 → 下一轮模型输入</text>
+  <text x="40" y="548" font-size="11" fill="#57606a">决策问询主通道仍是原生 ask_user_question 工具；options 卡定位为展示 + 点选回传，不替代原生问询。</text>
+  <text x="40" y="566" font-size="11" fill="#57606a">回传经 session.prompt 注入，与真人输入同权、无插件专属权限闸门（本地个人插件可接受，已记入风险）。</text>
+</svg>
+`;
+
+test('host shape: a title line in the body renders the ready card with that title', () => {
+  const tree = renderVisualFence({ lang: 'dsh-visual', code: HOST_TITLE + '\n' + HOST_SVG, streaming: false });
+  const cards = findAll(tree, (n) => n.props && n.props.className === 'dsv-card');
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].props['data-state'], 'ready');
+  const titles = findAll(tree, (n) => n.props && n.props.className === 'dsv-title');
+  assert.equal(titles[0].children[0], HOST_TITLE);
+  assert.equal(titles[0].props.title, HOST_TITLE);
+  assert.equal(findAll(tree, (n) => n.type === 'svg' && n.props.viewBox === '0 0 720 580').length, 1);
+  assert.equal(findAll(tree, (n) => n.type === 'text').length, 38);
+});
+
+test('host shape: a title line over a streaming partial body keeps the skeleton', () => {
+  const tree = renderVisualFence({
+    lang: 'dsh-visual',
+    code: HOST_TITLE + '\n<svg viewBox="0 0 720 580"><rect x="1" y="1"',
+    meta: undefined,
+    streaming: true,
+  });
+  const skeletons = findAll(tree, (n) => n.props && n.props.className === 'dsv-skeleton');
+  assert.equal(skeletons.length, 1);
+  assert.equal(skeletons[0].props['aria-busy'], 'true');
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsv-title')[0].children[0], HOST_TITLE);
+});
+
+test('a body title line outranks the info-string meta', () => {
+  const tree = renderVisualFence({ lang: 'dsh-visual', code: '正文标题\n' + svg, meta: '信息串标题', streaming: false });
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsv-card')[0].props['data-state'], 'ready');
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsv-title')[0].children[0], '正文标题');
+});
+
+test('a blank first line before the SVG is not a title', () => {
+  const tree = renderVisualFence({ lang: 'dsh-visual', code: '\n' + svg, streaming: false });
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsv-card')[0].props['data-state'], 'ready');
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsv-title')[0].children[0], 'untitled');
+});
+
+test('a title line is capped at eighty characters', () => {
+  const tree = renderVisualFence({ lang: 'dsh-visual', code: 'T'.repeat(96) + '\n' + svg, streaming: false });
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsv-title')[0].children[0], 'T'.repeat(80));
+});
+
+test('a title line over an invalid body keeps the original code block', () => {
+  const bad = '<svg viewBox="0 0 10 10"><script>alert(1)</script></svg>';
+  assert.equal(renderVisualFence({ lang: 'dsh-visual', code: '坏图\n' + bad, streaming: false }), FALLBACK);
+});
+
+/**
  * A DOM stand-in for the mermaid half: appended script tags, the keydown
  * listeners, the theme body, and a recording MutationObserver.
  */
@@ -1095,5 +1225,97 @@ test('Escape closes the fullscreen layer and other keys do not', async () => {
   mermaid.dom.keydown[0]({ key: 'Escape' });
   tree = mermaid.render();
   assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-overlay').length, 0);
+});
+
+test('host shape: a mermaid title line is lifted off before the engine parses', async () => {
+  const mermaid = loadMermaid({ code: '发布流程\n' + MERMAID_CODE, meta: undefined });
+  mermaid.render();
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[0].onload();
+  await settle();
+  const tree = mermaid.render();
+  const cards = findAll(tree, (n) => n.props && n.props.className === 'dsm-card');
+  assert.equal(cards[0].props['data-state'], 'ready');
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-title')[0].children[0], '发布流程');
+  assert.deepEqual(standIn.calls.render.map((call) => call.code), [MERMAID_CODE]);
+});
+
+test('a mermaid body title outranks the info-string meta', async () => {
+  const mermaid = loadMermaid({ code: '正文标题\n' + MERMAID_CODE, meta: '信息串标题' });
+  mermaid.render();
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[0].onload();
+  await settle();
+  const tree = mermaid.render();
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-title')[0].children[0], '正文标题');
+  assert.deepEqual(standIn.calls.render.map((call) => call.code), [MERMAID_CODE]);
+});
+
+test('the guard keeps a diagram type declaration inside the code', async () => {
+  const mermaid = loadMermaid({ code: MERMAID_CODE });
+  mermaid.render();
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[0].onload();
+  await settle();
+  const tree = mermaid.render();
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-title')[0].children[0], 'untitled');
+  assert.deepEqual(standIn.calls.render.map((call) => call.code), [MERMAID_CODE]);
+  findAll(tree, (n) => n.props && n.props.className === 'dsm-tool')[0].props.onClick();
+  assert.equal(findAll(mermaid.render(), (n) => n.props && n.props.className === 'dsm-source')[0].children[0], MERMAID_CODE);
+});
+
+test('the guard covers every mermaid diagram type word', async () => {
+  const firstLines = [
+    'graph TD',
+    'flowchart TD',
+    'flowchart-elk TD',
+    'sequenceDiagram',
+    'classDiagram',
+    'classDiagram-v2',
+    'stateDiagram',
+    'stateDiagram-v2',
+    'erDiagram',
+    'gantt',
+    'pie title Pets adopted',
+    'mindmap',
+    'timeline',
+    'gitGraph',
+    'journey',
+    'quadrantChart',
+    'xychart-beta',
+    'requirementDiagram',
+    'requirement',
+    'C4Context',
+    'C4Container',
+    'C4Component',
+    'C4Dynamic',
+    'C4Deployment',
+    'block-beta',
+    'architecture-beta',
+    'sankey-beta',
+    'packet-beta',
+    'kanban',
+    'info',
+    '---',
+    '%%{init: {"theme":"dark"}}%%',
+  ];
+  for (const firstLine of firstLines) {
+    const code = firstLine + '\n  A --> B';
+    const mermaid = loadMermaid({ code });
+    mermaid.render();
+    const standIn = mermaidEngineStandIn();
+    mermaid.window.mermaid = standIn.engine;
+    mermaid.dom.scripts()[0].onload();
+    await settle();
+    assert.deepEqual(standIn.calls.render.map((call) => call.code), [code], firstLine);
+  }
+});
+
+test('a settled mermaid body of only a title line keeps the original block', () => {
+  assert.equal(loadMermaid({ code: '只有标题' }).render(), FALLBACK);
+  assert.equal(loadMermaid({ code: '只有标题\n' }).render(), FALLBACK);
 });
 

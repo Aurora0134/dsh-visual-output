@@ -16,14 +16,19 @@
  *    meta, children }; a body that is one complete SVG document renders as a
  *    VisualCard at the fence position, an unparsed streaming body shows the
  *    preparing skeleton, and a settled invalid body returns children
- *    untouched. meta, when the host passes it, is the fence's title.
+ *    untouched. The fence's title is the first body line when that line does
+ *    not open the SVG itself, else the info-string meta, else the untitled
+ *    entry; splitFenceTitle lifts the title off the body before any parse.
  *  - The same fence slot with key 'mermaid' receives { code, streaming, meta,
  *    children }; a settled non-empty body loads the mermaid engine from a CDN
  *    chain (npmmirror, jsdelivr, unpkg; one shared script per page),
  *    initializes it strict, and injects the engine-produced SVG inline with a
  *    source toggle and a fullscreen stage; a streaming body shows the
  *    preparing skeleton; a body whose engine never arrives degrades to the
- *    source with the offline notice and a preview retry.
+ *    source with the offline notice and a preview retry. A leading title
+ *    line is lifted off the body through the same splitFenceTitle core,
+ *    guarded so a first line that names a mermaid diagram type stays part
+ *    of the code the engine parses.
  *  - The dsh-ui fence has two layers: this card layer (order -100, outermost)
  *    and the chart layer (order 0, inner). A body that parses to component
  *    objects renders as a component card here; a top-level chart object, an
@@ -3007,25 +3012,97 @@ window.__ModuleLoader__.load({
       };
     }
 
+    /** A fence first line that opens the SVG document: the <svg tag. */
+    const SVG_OPEN = /^<svg\b/i;
+
+    /**
+     * Mermaid's own leading diagram type words, from the 11.4.1 engine
+     * detectors this plugin loads (graph, flowchart, sequenceDiagram,
+     * classDiagram, stateDiagram, erDiagram, journey, gantt, pie,
+     * quadrantChart, xychart-beta, requirement(Diagram), gitGraph, the five
+     * C4 words, mindmap, timeline, kanban, sankey-beta, packet-beta,
+     * block-beta, architecture, info, error), plus its %% comment/directive
+     * lines and --- frontmatter. A first line matching this never leaves the
+     * mermaid code as a title.
+     */
+    const MERMAID_TYPE = /^(?:graph|flowchart|sequenceDiagram|classDiagram|stateDiagram|erDiagram|gantt|pie|mindmap|timeline|gitGraph|journey|quadrantChart|xychart|requirement|C4(?:Context|Container|Component|Dynamic|Deployment)|block-beta|architecture|sankey-beta|packet-beta|kanban|info|error|---|%%)/i;
+
+    /**
+     * Split one fence body into its optional leading title line and the
+     * diagram source, before normalize or the streaming decision touches
+     * the body. The host's fence contract keeps the title inside code, the
+     * body without its closing newline, when the model writes the title as
+     * the line after the language word, and passes meta, the info string
+     * after the language word, only when the title travels in the fence
+     * head; both shapes must reach the renderer as one title plus one clean
+     * source.
+     *
+     * A non-blank first line is the title when it does not begin the diagram
+     * itself; isSourceLine decides what beginning the diagram means, because
+     * the two fences differ: the <svg open tag for dsh-visual, a diagram
+     * type keyword for mermaid, whose body legitimately opens with its type
+     * declaration. Title priority: the body line, then the info-string meta,
+     * then the caller's untitled fallback; the title is capped at 80
+     * characters, and the source keeps the body verbatim from its second
+     * line on.
+     *
+     * @param {string|undefined} code the fence body
+     * @param {string|undefined} meta the info string after the language word
+     * @param {function(string): boolean} isSourceLine tests one trimmed first line
+     * @returns {{ title: string | null, source: string }} the title and the body
+     */
+    function splitFenceTitle(code, meta, isSourceLine) {
+      const text = typeof code === 'string' ? code : '';
+      const metaTitle = typeof meta === 'string' ? meta.trim() : '';
+      const lineEnd = text.indexOf('\n');
+      const firstLine = (lineEnd === -1 ? text : text.slice(0, lineEnd)).trim();
+      if (firstLine !== '' && !isSourceLine(firstLine)) {
+        return {
+          title: firstLine.slice(0, 80),
+          source: lineEnd === -1 ? '' : text.slice(lineEnd + 1),
+        };
+      }
+      return {
+        title: metaTitle === '' ? null : metaTitle.slice(0, 80),
+        source: text,
+      };
+    }
+
+    /** A trimmed first line that opens the SVG document itself. */
+    function isSvgSourceLine(line) {
+      return SVG_OPEN.test(line);
+    }
+
+    /**
+     * A trimmed first line that opens mermaid code: one of the engine's own
+     * diagram type words, or a leading %% comment/directive or ---
+     * frontmatter line. Matching is case-insensitive, which only widens the
+     * guard, so a line the engine could claim never leaves the code as a
+     * title.
+     */
+    function isMermaidSourceLine(line) {
+      return MERMAID_TYPE.test(line);
+    }
+
     /**
      * One dsh-visual Markdown fence: a body that is one complete SVG document
-     * renders as a card at the fence position. While the reply streams, an
-     * unparsed body shows the preparing skeleton; a settled body that fails
-     * validation keeps the original code block.
+     * renders as a card at the fence position, whether the title line sits
+     * in the body or arrives as the info-string meta. While the reply
+     * streams, an unparsed body shows the preparing skeleton; a settled body
+     * that fails validation keeps the original code block.
      */
     function VisualFenceLayer(props) {
       const t = typeof props.t === 'function' ? props.t : function (key) { return key; };
-      const code = typeof props.code === 'string' ? props.code : '';
-      const meta = typeof props.meta === 'string' ? props.meta.trim() : '';
-      const title = meta === '' ? null : meta.slice(0, 80);
       const streaming = props.streaming === true;
-      if (code.trim() !== '') {
+      const split = splitFenceTitle(props.code, props.meta, isSvgSourceLine);
+      const source = split.source;
+      if (source.trim() !== '') {
         try {
-          normalizeSvg(code, 'f');
+          normalizeSvg(source, 'f');
           return h(
             VisualBoundary,
             { fallback: t('boundary'), fallbackHint: t('failedHint') },
-            h(VisualCard, { block: { args: fenceArgs(code, title), isError: false }, phase: 'result', fallbackT: t }),
+            h(VisualCard, { block: { args: fenceArgs(source, split.title), isError: false }, phase: 'result', fallbackT: t }),
           );
         } catch (error) {
           if (!streaming) return props.children;
@@ -3035,7 +3112,7 @@ window.__ModuleLoader__.load({
         return h(
           VisualBoundary,
           { fallback: t('boundary'), fallbackHint: t('failedHint') },
-          h(VisualCard, { block: { args: fenceArgs(code, title), isError: false }, phase: 'preparing', fallbackT: t }),
+          h(VisualCard, { block: { args: fenceArgs(source, split.title), isError: false }, phase: 'preparing', fallbackT: t }),
         );
       }
       return props.children;
@@ -3403,24 +3480,24 @@ window.__ModuleLoader__.load({
      * a streaming body shows the preparing skeleton, because the engine
      * cannot parse a partial diagram, so rendering waits for the final text —
      * the same stream/settle split the dsh-visual layer uses; an empty
-     * settled body keeps the original code block.
+     * settled body keeps the original code block. A leading title line is
+     * lifted off the body the same way, guarded so a first line that names
+     * a diagram type stays in the code the engine parses.
      */
     function MermaidFenceLayer(props) {
       const t = typeof props.t === 'function' ? props.t : function (key) { return key; };
-      const code = typeof props.code === 'string' ? props.code : '';
-      const meta = typeof props.meta === 'string' ? props.meta.trim() : '';
-      const title = meta === '' ? null : meta.slice(0, 80);
       const streaming = props.streaming === true;
+      const split = splitFenceTitle(props.code, props.meta, isMermaidSourceLine);
       if (streaming) {
         return h(MermaidPreparing, { t: t, prefetch: true });
       }
-      if (code.trim() === '') {
+      if (split.source.trim() === '') {
         return props.children;
       }
       return h(
         VisualBoundary,
         { fallback: t('boundary'), fallbackHint: t('failedHint') },
-        h(MermaidCard, { code: code, title: title, t: t }),
+        h(MermaidCard, { code: split.source, title: split.title, t: t }),
       );
     }
 

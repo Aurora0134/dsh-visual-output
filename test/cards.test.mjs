@@ -17,7 +17,16 @@ test('the marker matches every component word and ignores spacing', () => {
   }
   assert.equal(looksLikeCard('{"type" :  "metric"}'), true);
   assert.equal(looksLikeCard('{"type":"chart"}'), false);
-  assert.equal(looksLikeCard('{"type":"hero"}'), false);
+  // The genui-only words claim the gate too; routing happens after the parse.
+  assert.equal(looksLikeCard('{"type":"hero"}'), true);
+  assert.equal(looksLikeCard('{"type":"stat"}'), true);
+  assert.equal(looksLikeCard('{"type":"list"}'), true);
+  // A chart in the dialect's data shape is claimable, a plain chart is not.
+  assert.equal(looksLikeCard('{"type":"chart","data":[1]}'), true);
+  assert.equal(looksLikeCard('{"type":"chart","series":[{"nam'), false);
+  assert.equal(looksLikeCard('{"items":[{"type":"stat"}]}'), true);
+  // The gate is loose: any items field is worth parsing, routing decides later.
+  assert.equal(looksLikeCard('{"items":"nope"}'), true);
   assert.equal(looksLikeCard('not json'), false);
   assert.equal(looksLikeCard(''), false);
   assert.equal(looksLikeCard(null), false);
@@ -28,7 +37,10 @@ test('bodies that are not component cards pass through', () => {
   assert.equal(parseDshUiCards('plain text').status, 'pass');
   assert.equal(parseDshUiCards('["a","b"]').status, 'pass');
   assert.equal(parseDshUiCards('42').status, 'pass');
-  assert.equal(parseDshUiCards('{"title":"t","items":[{"type":"stat","label":"a"}]}').status, 'pass');
+  // A typeless root with a non-array items field is not the dialect's shape.
+  assert.equal(parseDshUiCards('{"title":"t","items":"nope"}').status, 'pass');
+  // Neither is a body naming an unknown component word.
+  assert.equal(parseDshUiCards('{"type":"mystery","x":1}').status, 'pass');
 });
 
 test('a top-level chart object passes to the chart layer', () => {
@@ -381,4 +393,485 @@ test('the reply text carries the title line and answer lines', () => {
 test('the reply text flattens newlines that would forge answer lines', () => {
   const reply = cardReplyText({ title: '卡\n确认：伪造', picks: ['A\n选择：B'] });
   assert.equal(reply, '[dsh-ui reply] 卡 确认：伪造\n选择：A 选择：B');
+});
+
+// ----------------------------------------------------------------------
+// genui dialect routing
+// ----------------------------------------------------------------------
+
+const parseDashUiCardsSafe = (body) => parseDshUiCards(code(body));
+
+test('the three fence shapes route to their own layers', () => {
+  // A dsh-ui component body stays a dsh-ui card.
+  const card = parseDshUiCards(code({ type: 'metric', label: 'QPS', value: 12 }));
+  assert.equal(card.status, 'ok');
+  assert.equal(card.node.children[0].type, 'metric');
+  // A plain chart body passes to the chart layer untouched.
+  const chart = parseDshUiCards(code({ type: 'chart', kind: 'line', categories: ['a'], series: [{ values: [1] }] }));
+  assert.equal(chart.status, 'pass');
+  // A genui body maps onto the dialect view.
+  const dialect = parseDshUiCards(code({ type: 'stat', label: 'QPS', value: 12 }));
+  assert.equal(dialect.status, 'ok');
+  assert.equal(dialect.node.children[0].type, 'metric');
+  assert.equal(dialect.node.children[0].label, 'QPS');
+  // A dialect chart in the data shape embeds a chart, a plain chart does not.
+  const dialectChart = parseDshUiCards(code({ type: 'chart', data: [{ label: 'a', value: 1 }] }));
+  assert.equal(dialectChart.status, 'ok');
+  assert.equal(dialectChart.node.children[0].type, 'chart');
+});
+
+test('genui roots route by shape: typeless items, typed, and arrays', () => {
+  // A typeless root with items is dialect input.
+  const root = parseDshUiCards(code({ title: '报表', items: [{ type: 'stat', label: 'a', value: 1 }] }));
+  assert.equal(root.status, 'ok');
+  assert.equal(root.node.title, '报表');
+  // An array is dialect input when it holds a genui-only entry,
+  // and a dsh-ui array when it does not.
+  const dialectArray = parseDshUiCards(code([{ type: 'stat', label: 'a', value: 1 }]));
+  assert.equal(dialectArray.status, 'ok');
+  assert.equal(dialectArray.node.children[0].type, 'metric');
+  const cardArray = parseDshUiCards(code([{ type: 'metric', label: 'a', value: 1 }, { type: 'text', text: 'hi' }]));
+  assert.equal(cardArray.status, 'ok');
+  assert.equal(cardArray.node.children[0].type, 'metric');
+  // A mixed array counts as dialect: the dsh-ui word degrades to unknown.
+  const mixed = parseDshUiCards(code([{ type: 'stat', label: 'a', value: 1 }, { type: 'metric', label: 'b', value: 2 }]));
+  assert.equal(mixed.status, 'ok');
+  assert.equal(mixed.node.children[0].type, 'metric');
+  assert.equal(mixed.node.children[1].type, 'unknown');
+  assert.equal(mixed.node.children[1].name, 'metric');
+  // A shared word in the dsh-ui field shape stays a dsh-ui card,
+  // in the dialect field shape it becomes dialect input.
+  const cardText = parseDshUiCards(code({ type: 'text', text: 'hi' }));
+  assert.equal(cardText.node.children[0].type, 'text');
+  const dialectText = parseDshUiCards(code({ type: 'text', content: 'hi' }));
+  assert.equal(dialectText.status, 'ok');
+  assert.equal(dialectText.node.children[0].text, 'hi');
+});
+
+test('an empty dialect view passes and a titled one holds', () => {
+  assert.equal(parseDshUiCards(code({ items: [] })).status, 'pass');
+  assert.equal(parseDshUiCards(code({ items: [{}] })).status, 'pass');
+  const titled = parseDshUiCards(code({ title: '空', items: [] }));
+  assert.equal(titled.status, 'ok');
+  assert.equal(titled.node.title, '空');
+  assert.deepEqual(titled.node.children, []);
+});
+
+// ----------------------------------------------------------------------
+// genui dialect mapping
+// ----------------------------------------------------------------------
+
+test('stat and hero map to a metric with delta tone and caption', () => {
+  const stat = parseDshUiCards(code({ type: 'stat', label: 'QPS', value: 1200, delta: '-8.2%' }));
+  const node = stat.node.children[0];
+  assert.equal(node.type, 'metric');
+  assert.equal(node.value, '1,200');
+  assert.equal(node.tone, 'bad');
+  assert.equal(node.caption, '-8.2%');
+  const hero = parseDshUiCards(code({ type: 'hero', title: '延迟', value: 42, delta: '+3' }));
+  const heroNode = hero.node.children[0];
+  assert.equal(heroNode.type, 'metric');
+  assert.equal(heroNode.label, '延迟');
+  assert.equal(heroNode.tone, 'good');
+  // A missing label breaks the component; a missing value shows the dash,
+  // a damaged value breaks it.
+  assert.equal(parseDshUiCards(code({ type: 'stat', value: 1 })).node.children[0].type, 'broken');
+  assert.equal(parseDshUiCards(code({ type: 'stat', label: 'x' })).node.children[0].value, '—');
+  assert.equal(parseDshUiCards(code({ type: 'stat', label: 'x', value: {} })).node.children[0].type, 'broken');
+});
+
+test('a dialect card becomes a titled group, containers become rows', () => {
+  const card = parseDshUiCards(code({
+    type: 'card',
+    title: '节点',
+    items: [{ type: 'stat', label: 'a', value: 1 }, { type: 'text', content: 'hi' }],
+  }));
+  const group = card.node.children[0];
+  assert.equal(group.type, 'group');
+  assert.equal(group.title, '节点');
+  assert.equal(group.children.length, 2);
+  assert.equal(group.children[0].type, 'metric');
+  const row = parseDshUiCards(code({ type: 'row', items: [{ type: 'text', content: 'x' }] }));
+  assert.equal(row.node.children[0].type, 'row');
+  assert.equal(row.node.children[0].children[0].text, 'x');
+  const grid = parseDshUiCards(code({ type: 'grid', items: [{ type: 'text', content: 'x' }] }));
+  assert.equal(grid.node.children[0].type, 'row');
+  // A missing title degrades to an untitled group.
+  assert.equal(parseDshUiCards(code({ type: 'card', items: [] })).node.children[0].title, null);
+});
+
+test('a dialect callout reads content and defaults an unknown tone', () => {
+  const callout = parseDshUiCards(code({ type: 'callout', tone: 'danger', title: '注意', content: '磁盘满' }));
+  const node = callout.node.children[0];
+  assert.equal(node.type, 'callout');
+  assert.equal(node.tone, 'bad');
+  assert.equal(node.title, '注意');
+  assert.equal(node.text, '磁盘满');
+  const info = parseDshUiCards(code({ type: 'callout', tone: 'loud', content: 'x' }));
+  assert.equal(info.node.children[0].tone, 'info');
+});
+
+test('dialect steps derive statuses from the current index', () => {
+  const steps = parseDshUiCards(code({
+    type: 'steps',
+    steps: [
+      { title: '拉代码', desc: 'git pull' },
+      { title: '装依赖' },
+      { title: '跑测试' },
+    ],
+    current: 1,
+  }));
+  const node = steps.node.children[0];
+  assert.equal(node.type, 'steps');
+  assert.deepEqual(node.items.map((step) => step.status), ['done', 'current', 'todo']);
+  assert.equal(node.items[0].detail, 'git pull');
+  assert.equal(parseDshUiCards(code({ type: 'steps' })).node.children[0].type, 'broken');
+});
+
+test('a dialect chart maps data entries to one series', () => {
+  const single = parseDshUiCards(code({
+    type: 'chart',
+    kind: 'bar',
+    data: [{ label: '一月', value: 3 }, { name: '二月', value: 5 }],
+    unit: '次',
+  }));
+  const node = single.node.children[0];
+  assert.equal(node.type, 'chart');
+  assert.deepEqual(node.chart.categories, ['一月', '二月']);
+  assert.equal(node.chart.series.length, 1);
+  assert.deepEqual(node.chart.series[0].values, [3, 5]);
+  assert.equal(node.chart.unit, '次');
+});
+
+test('a dialect chart maps explicit series and index categories', () => {
+  // A chart with series but no data is a plain chart body for the chart
+  // layer; inside a dialect root the series mapping applies.
+  const plain = parseDshUiCards(code({ type: 'chart', series: [{ data: [3, 5, 2] }] }));
+  assert.equal(plain.status, 'pass');
+  const multi = parseDashUiCardsSafe({
+    items: [
+      {
+        type: 'chart',
+        series: [
+          { name: '本年', data: [3, 5, 2] },
+          { label: '去年', values: [2, 4, 1] },
+        ],
+      },
+    ],
+  });
+  const node = multi.node.children[0];
+  assert.deepEqual(node.chart.categories, ['1', '2', '3']);
+  assert.equal(node.chart.series[0].name, '本年');
+  assert.equal(node.chart.series[1].name, '去年');
+  assert.deepEqual(node.chart.series[1].values, [2, 4, 1]);
+});
+
+test('a dialect chart with empty data becomes a broken row', () => {
+  // A chart with no data field at all is a plain chart body for the chart layer.
+  assert.equal(parseDshUiCards(code({ type: 'chart' })).status, 'pass');
+  const empty = parseDshUiCards(code({ type: 'chart', data: [] }));
+  assert.equal(empty.node.children[0].type, 'broken');
+  assert.equal(empty.node.children[0].name, 'chart');
+});
+
+test('a dialect list reads titles, descriptions, trailing, and icons', () => {
+  const list = parseDshUiCards(code({
+    type: 'list',
+    items: [
+      { title: '主库', desc: '延迟高', trailing: '3s', icon: 'warn' },
+      { label: '副本' },
+      { name: '网关', description: '超时' },
+    ],
+  }));
+  const node = list.node.children[0];
+  assert.equal(node.type, 'list');
+  assert.equal(node.items[0].title, '主库');
+  assert.equal(node.items[0].desc, '延迟高');
+  assert.equal(node.items[0].trailing, '3s');
+  assert.equal(node.items[0].icon, 'warn');
+  assert.equal(node.items[1].title, '副本');
+  assert.equal(node.items[2].title, '网关');
+  assert.equal(node.items[2].desc, '超时');
+  assert.equal(parseDshUiCards(code({ type: 'list', items: [] })).node.children[0].type, 'broken');
+});
+
+test('a dialect keyvalue reads pairs and its aliases', () => {
+  const kv = parseDshUiCards(code({ type: 'keyvalue', pairs: [{ key: '版本', value: 'v2' }] }));
+  assert.deepEqual(kv.node.children[0].pairs, [{ k: '版本', v: 'v2' }]);
+  const byItems = parseDshUiCards(code({ type: 'keyvalue', items: [{ label: '环境', value: 'prod' }] }));
+  assert.deepEqual(byItems.node.children[0].pairs, [{ k: '环境', v: 'prod' }]);
+  const byRows = parseDshUiCards(code({ type: 'keyvalue', rows: [{ key: '地区', value: '华东' }] }));
+  assert.deepEqual(byRows.node.children[0].pairs, [{ k: '地区', v: '华东' }]);
+  assert.equal(parseDshUiCards(code({ type: 'keyvalue' })).node.children[0].type, 'broken');
+});
+
+test('a dialect table reads headers, rows, aliases, and object cells', () => {
+  const table = parseDshUiCards(code({
+    type: 'table',
+    columns: ['服务', '状态'],
+    rows: [
+      ['网关', '正常'],
+      ['主库', { text: '告警' }],
+    ],
+  }));
+  const node = table.node.children[0];
+  assert.equal(node.type, 'table');
+  assert.deepEqual(node.columns, ['服务', '状态']);
+  assert.deepEqual(node.rows, [['网关', '正常'], ['主库', '告警']]);
+  const byHeaders = parseDshUiCards(code({ type: 'table', headers: ['A'], data: [['1'], [{ value: '2' }]] }));
+  assert.deepEqual(byHeaders.node.children[0].rows, [['1'], ['2']]);
+  assert.equal(parseDshUiCards(code({ type: 'table', columns: ['A'] })).node.children[0].type, 'broken');
+  assert.equal(parseDshUiCards(code({ type: 'table', rows: [['x']] })).node.children[0].type, 'broken');
+});
+
+test('a dialect timeline reads times, titles, and descriptions', () => {
+  const timeline = parseDshUiCards(code({
+    type: 'timeline',
+    items: [
+      { time: '09:00', title: '发布', desc: '滚动更新' },
+      { title: '回滚' },
+    ],
+  }));
+  const node = timeline.node.children[0];
+  assert.equal(node.type, 'timeline');
+  assert.equal(node.items[0].time, '09:00');
+  assert.equal(node.items[1].time, null);
+  assert.equal(node.items[1].desc, null);
+  assert.equal(parseDshUiCards(code({ type: 'timeline', items: [] })).node.children[0].type, 'broken');
+});
+
+test('a dialect progress takes percent or value, clamps, and takes a ring shape', () => {
+  const progress = parseDshUiCards(code({ type: 'progress', percent: 64, label: '灰度' }));
+  const node = progress.node.children[0];
+  assert.equal(node.type, 'progress');
+  assert.equal(node.percent, 64);
+  assert.equal(node.label, '灰度');
+  assert.equal(node.shape, 'bar');
+  const byValue = parseDshUiCards(code({ type: 'progress', value: 40 }));
+  assert.equal(byValue.node.children[0].percent, 40);
+  const clamped = parseDshUiCards(code({ type: 'progress', percent: 140 }));
+  assert.equal(clamped.node.children[0].percent, 100);
+  const negative = parseDshUiCards(code({ type: 'progress', percent: -10 }));
+  assert.equal(negative.node.children[0].percent, 0);
+  const textual = parseDshUiCards(code({ type: 'progress', percent: '55%' }));
+  assert.equal(textual.node.children[0].percent, 55);
+  const junk = parseDshUiCards(code({ type: 'progress', percent: 'fast' }));
+  assert.equal(junk.node.children[0].percent, 0);
+  const ring = parseDshUiCards(code({ type: 'progress', percent: 30, variant: 'ring', valueLabel: '3/10' }));
+  const ringNode = ring.node.children[0];
+  assert.equal(ringNode.shape, 'ring');
+  assert.equal(ringNode.valueLabel, '3/10');
+});
+
+test('code, copy, and json map to code blocks', () => {
+  const codeBlock = parseDshUiCards(code({ type: 'code', lang: 'bash', code: 'ls -la' }));
+  assert.deepEqual(codeBlock.node.children[0], { type: 'codeBlock', lang: 'bash', code: 'ls -la' });
+  const byContent = parseDshUiCards(code({ type: 'code', content: 'x' }));
+  assert.equal(byContent.node.children[0].code, 'x');
+  const copy = parseDashUiCardsSafe({ type: 'copy', text: '值' });
+  assert.deepEqual(copy.node.children[0], { type: 'codeBlock', lang: 'text', code: '值' });
+  const json = parseDshUiCards(code({ type: 'json', value: { a: 1 } }));
+  assert.deepEqual(json.node.children[0], { type: 'codeBlock', lang: 'json', code: JSON.stringify({ a: 1 }, null, 2) });
+  const byData = parseDshUiCards(code({ type: 'json', data: [1] }));
+  assert.equal(byData.node.children[0].code, JSON.stringify([1], null, 2));
+});
+
+test('a diff reads its code or its diff records', () => {
+  const fromCode = parseDashUiCardsSafe({ type: 'diff', code: '--- a\n+++ b' });
+  assert.deepEqual(fromCode.node.children[0], { type: 'codeBlock', lang: 'diff', code: '--- a\n+++ b', diff: true });
+  const fromRecords = parseDashUiCardsSafe({
+    type: 'diff',
+    diffs: [{ path: 'a.txt', oldText: 'x', newText: 'y' }],
+  });
+  const node = fromRecords.node.children[0];
+  assert.equal(node.code, '--- a.txt\n+++ a.txt\n-x\n+y');
+  assert.equal(node.diff, true);
+});
+
+test('badges, tags, avatars, arrows, and icons map to their nodes', () => {
+  const badge = parseDshUiCards(code({ type: 'badge', label: '新', tone: 'success' }));
+  assert.deepEqual(badge.node.children[0], { type: 'badge', text: '新', tone: 'good' });
+  const unknownTone = parseDshUiCards(code({ type: 'badge', label: 'x', tone: 'accent' }));
+  assert.equal(unknownTone.node.children[0].tone, null);
+  const avatar = parseDashUiCardsSafe({ type: 'avatar', name: '张三', color: '#0a7' });
+  assert.deepEqual(avatar.node.children[0], { type: 'avatar', name: '张三', color: '#0a7' });
+  const badColor = parseDshUiCards(code({ type: 'avatar', name: 'a', color: 'red' }));
+  assert.equal(badColor.node.children[0].color, null);
+  const arrow = parseDashUiCardsSafe({ type: 'arrow', dir: 'down' });
+  assert.equal(arrow.node.children[0].text, '↓');
+  const labeled = parseDashUiCardsSafe({ type: 'arrow', label: '下一步' });
+  assert.equal(labeled.node.children[0].text, '下一步');
+  const icon = parseDashUiCardsSafe({ type: 'icon' });
+  assert.equal(icon.node.children[0].text, '◆');
+});
+
+test('links and breadcrumbs render as plain text', () => {
+  const link = parseDashUiCardsSafe({ type: 'link', label: '文档', href: 'https://example.com' });
+  assert.deepEqual(link.node.children[0], { type: 'text', text: '文档', tone: null });
+  const byText = parseDashUiCardsSafe({ type: 'link', text: '文档' });
+  assert.equal(byText.node.children[0].text, '文档');
+  const breadcrumb = parseDashUiCardsSafe({ type: 'breadcrumb', items: ['首页', { label: '设置' }, null, ''] });
+  assert.deepEqual(breadcrumb.node.children[0], { type: 'text', text: '首页 / 设置', tone: null });
+});
+
+test('dividers and spacers keep their own node types', () => {
+  const divider = parseDashUiCardsSafe({ type: 'divider' });
+  assert.deepEqual(divider.node.children[0], { type: 'divider' });
+  const spacer = parseDashUiCardsSafe({ type: 'spacer' });
+  assert.deepEqual(spacer.node.children[0], { type: 'spacer', h: 8 });
+});
+
+test('dialect tabs and accordions map their panels', () => {
+  const tabs = parseDashUiCardsSafe({
+    type: 'tabs',
+    tabs: [
+      { label: '概览', items: [{ type: 'text', content: 'a' }] },
+      { title: '详情', content: [{ type: 'text', content: 'b' }] },
+    ],
+  });
+  const tabsNode = tabs.node.children[0];
+  assert.equal(tabsNode.type, 'tabs');
+  assert.deepEqual(tabsNode.tabs.map((tab) => tab.label), ['概览', '详情']);
+  assert.equal(tabsNode.tabs[0].children[0].text, 'a');
+  assert.equal(tabsNode.tabs[1].children[0].text, 'b');
+  const byItems = parseDashUiCardsSafe({ type: 'tabs', items: [{ label: 'x', items: [] }] });
+  assert.equal(byItems.node.children[0].tabs[0].label, 'x');
+  assert.equal(parseDshUiCards(code({ type: 'tabs', items: [] })).node.children[0].type, 'broken');
+  const accordion = parseDashUiCardsSafe({
+    type: 'accordion',
+    items: [
+      { title: '问题', items: [{ type: 'text', content: '答案' }] },
+      { desc: '备用' },
+    ],
+  });
+  const accNode = accordion.node.children[0];
+  assert.equal(accNode.type, 'accordion');
+  assert.deepEqual(accNode.items.map((item) => item.title), ['问题', '备用']);
+  assert.equal(accNode.items[0].children[0].text, '答案');
+  assert.equal(parseDshUiCards(code({ type: 'accordion' })).node.children[0].type, 'broken');
+});
+
+test('a dialect carousel maps its items recursively', () => {
+  const carousel = parseDashUiCardsSafe({
+    type: 'carousel',
+    items: [
+      { type: 'stat', label: 'a', value: 1 },
+      { type: 'card', title: 'b', items: [] },
+    ],
+  });
+  const node = carousel.node.children[0];
+  assert.equal(node.type, 'carousel');
+  assert.equal(node.items[0].type, 'metric');
+  assert.equal(node.items[1].type, 'group');
+  assert.equal(parseDshUiCards(code({ type: 'carousel', items: [] })).node.children[0].type, 'broken');
+});
+
+test('a dialect image draws only inline data URIs', () => {
+  const inline = parseDashUiCardsSafe({ type: 'image', src: 'data:image/png;base64,AAAA', alt: '图' });
+  assert.deepEqual(inline.node.children[0], {
+    type: 'image',
+    src: 'data:image/png;base64,AAAA',
+    alt: '图',
+  });
+  const external = parseDashUiCardsSafe({ type: 'image', src: 'https://example.com/a.png', alt: 'x' });
+  const externalNode = external.node.children[0];
+  assert.equal(externalNode.type, 'codeBlock');
+  assert.equal(externalNode.lang, 'json');
+  assert.ok(externalNode.code.indexOf('https://example.com/a.png') !== -1);
+});
+
+test('a dialect image-group collects inline srcs and degrades without them', () => {
+  const group = parseDashUiCardsSafe({
+    type: 'image-group',
+    items: [
+      'data:image/png;base64,AAAA',
+      { src: 'data:image/jpeg;base64,BBBB' },
+      { src: 'https://example.com/x.png' },
+    ],
+  });
+  assert.deepEqual(group.node.children[0], {
+    type: 'gallery',
+    items: ['data:image/png;base64,AAAA', 'data:image/jpeg;base64,BBBB'],
+  });
+  const none = parseDashUiCardsSafe({ type: 'image-group', items: [{ src: 'https://example.com' }] });
+  assert.equal(none.node.children[0].type, 'codeBlock');
+  assert.equal(none.node.children[0].lang, 'json');
+});
+
+test('undrawable figures try the chart mapping and fall back to source', () => {
+  // An echart with data entries maps onto the chart node.
+  const chartFigure = parseDshUiCards(code({ type: 'echart', data: [{ label: 'a', value: 1 }] }));
+  assert.equal(chartFigure.node.children[0].type, 'chart');
+  // One holding an option tree shows its source as JSON.
+  const option = parseDashUiCardsSafe({ type: 'echart', option: { series: [] } });
+  const optionNode = option.node.children[0];
+  assert.equal(optionNode.type, 'codeBlock');
+  assert.equal(optionNode.lang, 'json');
+  // One with its own code field shows the code under the component word.
+  const withCode = parseDashUiCardsSafe({ type: 'mermaid', code: 'graph TD' });
+  assert.deepEqual(withCode.node.children[0], { type: 'codeBlock', lang: 'mermaid', code: 'graph TD' });
+  // The other figure words behave the same way.
+  const plot = parseDashUiCardsSafe({ type: 'plot', x: [] });
+  assert.equal(plot.node.children[0].type, 'codeBlock');
+  const scene = parseDashUiCardsSafe({ type: 'scene3d', objects: [] });
+  assert.equal(scene.node.children[0].lang, 'json');
+  // A figure with empty data is not a broken row: the source fallback wins.
+  const emptyData = parseDashUiCardsSafe({ type: 'audio', data: [] });
+  assert.equal(emptyData.node.children[0].type, 'codeBlock');
+});
+
+test('interactive widgets aggregate into one interactive tag per run', () => {
+  const widgets = parseDshUiCards(code({
+    items: [
+      { type: 'text', content: '配置' },
+      { type: 'input', label: '姓名' },
+      { type: 'checkbox', label: '记住' },
+      { type: 'switch' },
+      { type: 'text', content: '完成' },
+      { type: 'button', label: '提交' },
+    ],
+  }));
+  const children = widgets.node.children;
+  assert.deepEqual(children.map((child) => child.type), ['text', 'interactiveTag', 'text', 'interactiveTag']);
+  const only = parseDshUiCards(code({ items: [{ type: 'submit' }] }));
+  assert.deepEqual(only.node.children.map((child) => child.type), ['interactiveTag']);
+});
+
+test('unknown dialect words become skip rows naming the word', () => {
+  const unknown = parseDshUiCards(code({ items: [{ type: 'mystery', x: 1 }] }));
+  // Wait: a typeless root with items is dialect input; mystery is not in the
+  // genui vocabulary, so it maps to an unknown row.
+  assert.equal(unknown.status, 'ok');
+  assert.deepEqual(unknown.node.children, [{ type: 'unknown', name: 'mystery' }]);
+});
+
+test('dialect notes collect from the new container nodes', () => {
+  const manyPoints = Array.from({ length: 70 }, (_, index) => 'd' + index);
+  const values = manyPoints.map(() => 1);
+  const parsed = parseDshUiCards(code({
+    items: [
+      { type: 'card', title: '卡', items: [
+        { type: 'chart', data: manyPoints.map((label) => ({ label, value: 1 })) },
+      ] },
+      { type: 'tabs', tabs: [{ label: 't', items: [
+        { type: 'chart', categories: ['a', 'b', 'c'], series: manyPoints.map(() => ({ values: [1, 2, 3] })) },
+      ] }] },
+    ],
+  }));
+  assert.equal(parsed.notes.length, 2);
+  assert.deepEqual(parsed.notes[0], { kind: 'points', kept: 60, total: 70 });
+  assert.equal(parsed.notes[1].kind, 'series');
+});
+
+test('a dialect body over the byte gate passes through', () => {
+  const oversized = code({ items: [{ type: 'text', content: 'x'.repeat(17 * 1024) }] });
+  assert.equal(parseDshUiCards(oversized).status, 'pass');
+});
+
+test('a broken dialect body is incomplete while streaming and source when settled', () => {
+  const partial = '{"type":"stat","label":"a",';
+  assert.equal(parseDshUiCards(partial, { streaming: true }).status, 'incomplete');
+  const settled = parseDshUiCards(partial);
+  assert.equal(settled.status, 'ok');
+  assert.equal(settled.node.type, 'broken-json');
 });

@@ -6,10 +6,21 @@ import { TextEncoder } from 'node:util';
 
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
 
-/** Hook bookkeeping shared by the React mock: resets per render, persists state. */
+/**
+ * Hook bookkeeping for the React mock: one store per component function, so
+ * nested hookful children (the mermaid card beside its preparing and
+ * fullscreen children) keep independent state, and one component's state
+ * persists across rerenders.
+ */
 let activeHooks = null;
-function resetHooks() {
-  if (activeHooks) activeHooks.index = 0;
+const hookStores = new Map();
+function hooksFor(type) {
+  let entry = hookStores.get(type);
+  if (entry === undefined) {
+    entry = { index: 0, states: [] };
+    hookStores.set(type, entry);
+  }
+  return entry;
 }
 
 function loadPlugin(options = {}) {
@@ -21,6 +32,10 @@ function loadPlugin(options = {}) {
     console: { info() {}, error() {}, warn() {} },
     TextEncoder,
     navigator: options.navigator === undefined ? {} : options.navigator,
+    document: options.document,
+    getComputedStyle: options.getComputedStyle,
+    matchMedia: options.matchMedia,
+    MutationObserver: options.MutationObserver,
   };
   vm.runInNewContext(source, sandbox, { filename: 'client.js' });
   assert.equal(registration.id, 'dsh-visualizer');
@@ -44,6 +59,20 @@ function loadPlugin(options = {}) {
       return [hooks.states[index], function (next) {
         hooks.states[index] = typeof next === 'function' ? next(hooks.states[index]) : next;
       }];
+    },
+    useEffect(fn, deps) {
+      const hooks = activeHooks;
+      const index = hooks.index++;
+      if (!(index in hooks.states)) hooks.states[index] = { deps: undefined, cleanup: null };
+      const entry = hooks.states[index];
+      const changed = entry.deps === undefined || deps === undefined
+        || deps.length !== entry.deps.length
+        || deps.some((d, i) => d !== entry.deps[i]);
+      if (changed) {
+        entry.deps = deps;
+        if (typeof entry.cleanup === 'function') entry.cleanup();
+        entry.cleanup = typeof fn === 'function' ? fn() : null;
+      }
     },
   };
   React.Component.prototype.isReactComponent = {};
@@ -69,10 +98,12 @@ function loadPlugin(options = {}) {
   const chartFence = byId('dsh-visualizer/fence/dsh-ui');
   const cardFence = byId('dsh-visualizer/fence/dsh-ui-cards');
   const visualFence = byId('dsh-visualizer/fence/dsh-visual');
+  const mermaidFence = byId('dsh-visualizer/fence/mermaid');
   assert.equal(typeof toolview, 'object');
   assert.equal(typeof chartFence, 'object');
   assert.equal(typeof cardFence, 'object');
   assert.equal(typeof visualFence, 'object');
+  assert.equal(typeof mermaidFence, 'object');
   return {
     plugin,
     registrations,
@@ -84,12 +115,14 @@ function loadPlugin(options = {}) {
     cardFenceOptions: cardFence.options,
     visualFence: visualFence.component,
     visualFenceOptions: visualFence.options,
+    mermaidFence: mermaidFence.component,
+    mermaidFenceOptions: mermaidFence.options,
+    sandboxWindow: sandbox.window,
     React,
   };
 }
 
 function render(node) {
-  resetHooks();
   if (node === null || node === undefined || typeof node === 'string' || typeof node === 'number') return node;
   if (Array.isArray(node)) return node.map(render);
   if (typeof node.type === 'function') {
@@ -98,7 +131,14 @@ function render(node) {
       const instance = new node.type(props);
       return render(instance.render());
     }
-    return render(node.type(props));
+    const previous = activeHooks;
+    activeHooks = hooksFor(node.type);
+    activeHooks.index = 0;
+    try {
+      return render(node.type(props));
+    } finally {
+      activeHooks = previous;
+    }
   }
   const props = Object.assign({}, node.props);
   delete props.children;
@@ -685,3 +725,375 @@ test('a settled over-limit dsh-visual fence keeps the original code block', () =
 test('an empty settled dsh-visual fence keeps the original code block', () => {
   assert.equal(renderVisualFence({ lang: 'dsh-visual', code: '', streaming: false }), FALLBACK);
 });
+
+/**
+ * A DOM stand-in for the mermaid half: appended script tags, the keydown
+ * listeners, the theme body, and a recording MutationObserver.
+ */
+function mermaidDom(options = {}) {
+  const appended = [];
+  const keydown = [];
+  const observers = [];
+  const body = {
+    dark: options.dark === true,
+    hasAttribute(name) {
+      return name === 'data-ds-dark-theme' && this.dark;
+    },
+    style: { overflow: '' },
+  };
+  class MutationObserver {
+    constructor(callback) { this.callback = callback; observers.push(this); }
+    observe() {}
+    disconnect() {}
+  }
+  const document = {
+    body,
+    documentElement: { dataset: {} },
+    querySelector: () => null,
+    createElement(tag) {
+      return { tag, dataset: {}, src: '', onload: null, onerror: null, remove() {} };
+    },
+    head: {
+      appendChild(tag) { appended.push(tag); },
+      append(tag) { appended.push(tag); },
+    },
+    addEventListener(type, handler) { if (type === 'keydown') keydown.push(handler); },
+    removeEventListener(type, handler) {
+      if (type === 'keydown') {
+        const at = keydown.indexOf(handler);
+        if (at >= 0) keydown.splice(at, 1);
+      }
+    },
+  };
+  const matchMedia = () => ({ matches: options.mediaDark === true, addEventListener() {}, removeEventListener() {} });
+  const scripts = () => appended.filter((tag) => tag.tag === 'script');
+  return { document, matchMedia, MutationObserver, body, observers, keydown, scripts };
+}
+
+/** The mermaid engine stand-in: records initialize and render calls. */
+function mermaidEngineStandIn(options = {}) {
+  const calls = { initialize: [], render: [] };
+  return {
+    calls,
+    engine: {
+      initialize(config) { calls.initialize.push(config); },
+      render(id, code) {
+        calls.render.push({ id, code });
+        if (options.failRender === true) return Promise.reject(new Error('diagram syntax is broken'));
+        return Promise.resolve({ svg: '<svg viewBox="0 0 120 40">m</svg>' });
+      },
+    },
+  };
+}
+
+const MERMAID_CODE = 'flowchart TD\n  A --> B\n  B --> C';
+const MERMAID_SVG = '<svg viewBox="0 0 120 40">m</svg>';
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+function loadMermaid(options = {}) {
+  const dom = options.dom === undefined ? mermaidDom(options.domOptions || {}) : options.dom;
+  const loaded = loadPlugin({
+    document: dom.document,
+    matchMedia: dom.matchMedia,
+    MutationObserver: dom.MutationObserver,
+    getComputedStyle: options.getComputedStyle,
+  });
+  const element = loaded.React.createElement(loaded.mermaidFence, Object.assign({
+    lang: 'mermaid',
+    code: options.code === undefined ? MERMAID_CODE : options.code,
+    streaming: options.streaming === true,
+    meta: options.meta,
+    children: FALLBACK,
+  }, options.props || {}));
+  return {
+    dom,
+    element,
+    React: loaded.React,
+    window: loaded.sandboxWindow,
+    render: () => render(element),
+  };
+}
+
+test('registers the mermaid fence layer under its key', () => {
+  const { mermaidFenceOptions, plugin } = loadPlugin();
+  assert.equal(mermaidFenceOptions.id, 'dsh-visualizer/fence/mermaid');
+  assert.equal(mermaidFenceOptions.key, 'mermaid');
+  assert.deepEqual(Array.from(plugin.inject), ['slots', 'locale', 'sessions']);
+});
+
+test('registers the mermaid locale keys in both dictionaries', () => {
+  const { dictionaries } = loadPlugin();
+  const visualizer = dictionaries.filter((entry) => entry.namespace === 'dsh-visualizer');
+  const { zh, en } = visualizer[0].dict;
+  for (const key of ['mermaidOffline', 'mermaidPreview', 'mermaidFullscreen', 'mermaidSource', 'mermaidClose']) {
+    assert.equal(typeof zh[key], 'string', key);
+    assert.equal(typeof en[key], 'string', key);
+  }
+  assert.equal(zh.mermaidOffline, '图表渲染需要联网，当前显示源码');
+  assert.equal(zh.mermaidPreview, '预览');
+  assert.equal(zh.mermaidFullscreen, '全屏');
+  assert.equal(zh.mermaidSource, '源码');
+  assert.equal(en.mermaidOffline, 'Rendering this diagram requires a network connection; the source is shown');
+  assert.equal(en.mermaidPreview, 'Preview');
+});
+
+test('a streaming mermaid fence shows the preparing skeleton', () => {
+  const mermaid = loadMermaid({ streaming: true, code: 'flowchart TD\n  A -->' });
+  const tree = mermaid.render();
+  const skeletons = findAll(tree, (n) => n.props && n.props.className === 'dsm-skeleton');
+  assert.equal(skeletons.length, 1);
+  assert.equal(skeletons[0].props['aria-busy'], true);
+  const loading = findAll(tree, (n) => n.props && n.props.className === 'dsm-loading');
+  assert.equal(loading[0].children[0], 'drawing');
+});
+
+test('an empty settled mermaid fence keeps the original block', () => {
+  assert.equal(loadMermaid({ code: '' }).render(), FALLBACK);
+  assert.equal(loadMermaid({ code: '   \n  ' }).render(), FALLBACK);
+});
+
+test('a settled mermaid fence renders the card through the engine', async () => {
+  const mermaid = loadMermaid({ meta: '发布流程' });
+  let tree = mermaid.render();
+  let cards = findAll(tree, (n) => n.props && n.props.className === 'dsm-card');
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].props['data-state'], 'loading');
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-skeleton').length, 1);
+  assert.equal(mermaid.dom.scripts().length, 1);
+  assert.equal(mermaid.dom.scripts()[0].src, 'https://registry.npmmirror.com/mermaid/11.4.1/files/dist/mermaid.min.js');
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[0].onload();
+  await settle();
+  tree = mermaid.render();
+  cards = findAll(tree, (n) => n.props && n.props.className === 'dsm-card');
+  assert.equal(cards[0].props['data-state'], 'ready');
+  const titles = findAll(tree, (n) => n.props && n.props.className === 'dsm-title');
+  assert.equal(titles[0].children[0], '发布流程');
+  const diagrams = findAll(tree, (n) => n.props && n.props.className === 'dsm-diagram');
+  assert.equal(diagrams.length, 1);
+  assert.equal(diagrams[0].props.dangerouslySetInnerHTML.__html, MERMAID_SVG);
+  assert.deepEqual(plain(standIn.calls.initialize), [{ startOnLoad: false, securityLevel: 'strict', theme: 'default' }]);
+  assert.deepEqual(standIn.calls.render.map((call) => call.code), [MERMAID_CODE]);
+  assert.match(standIn.calls.render[0].id, /^dsh-mermaid-\d+$/);
+});
+
+test('the title falls back to untitled without meta', async () => {
+  const mermaid = loadMermaid();
+  mermaid.render();
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[0].onload();
+  await settle();
+  const titles = findAll(mermaid.render(), (n) => n.props && n.props.className === 'dsm-title');
+  assert.equal(titles[0].children[0], 'untitled');
+});
+
+test('walks the CDN chain when a source fails', async () => {
+  const mermaid = loadMermaid();
+  mermaid.render();
+  assert.equal(mermaid.dom.scripts().length, 1);
+  mermaid.dom.scripts()[0].onerror();
+  await settle();
+  assert.equal(mermaid.dom.scripts().length, 2);
+  assert.equal(mermaid.dom.scripts()[1].src, 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js');
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[1].onload();
+  await settle();
+  const cards = findAll(mermaid.render(), (n) => n.props && n.props.className === 'dsm-card');
+  assert.equal(cards[0].props['data-state'], 'ready');
+});
+
+test('two cards share one engine load', () => {
+  const dom = mermaidDom();
+  const loaded = loadPlugin({ document: dom.document, matchMedia: dom.matchMedia, MutationObserver: dom.MutationObserver });
+  render(loaded.React.createElement(loaded.mermaidFence, { lang: 'mermaid', code: MERMAID_CODE, streaming: false, children: FALLBACK }));
+  render(loaded.React.createElement(loaded.mermaidFence, { lang: 'mermaid', code: 'flowchart TD\n  X --> Y', streaming: false, children: FALLBACK }));
+  assert.equal(dom.scripts().length, 1);
+});
+
+test('a load failure degrades to the source with the offline notice', async () => {
+  const mermaid = loadMermaid();
+  mermaid.render();
+  mermaid.dom.scripts()[0].onerror();
+  await settle();
+  mermaid.dom.scripts()[1].onerror();
+  await settle();
+  mermaid.dom.scripts()[2].onerror();
+  await settle();
+  assert.equal(mermaid.dom.scripts().length, 3);
+  assert.equal(mermaid.dom.scripts()[2].src, 'https://unpkg.com/npm/mermaid@11.4.1/dist/mermaid.min.js');
+  const tree = mermaid.render();
+  const cards = findAll(tree, (n) => n.props && n.props.className === 'dsm-card');
+  assert.equal(cards[0].props['data-state'], 'offline');
+  const notices = findAll(tree, (n) => n.props && n.props.className === 'dsm-notice');
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].children[0], 'mermaidOffline');
+  const source = findAll(tree, (n) => n.props && n.props.className === 'dsm-source');
+  assert.equal(source[0].children[0], MERMAID_CODE);
+  const retry = findAll(tree, (n) => n.props && n.props.className === 'dsm-retry');
+  assert.equal(retry[0].children[0], 'mermaidPreview');
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-tools').length, 0);
+});
+
+test('the preview button retries the load and recovers', async () => {
+  const mermaid = loadMermaid();
+  mermaid.render();
+  mermaid.dom.scripts()[0].onerror();
+  await settle();
+  mermaid.dom.scripts()[1].onerror();
+  await settle();
+  mermaid.dom.scripts()[2].onerror();
+  await settle();
+  const retry = findAll(mermaid.render(), (n) => n.props && n.props.className === 'dsm-retry')[0];
+  retry.props.onClick();
+  // The retry runs in the effect, so its loading state lands one render pass later.
+  mermaid.render();
+  const loading = mermaid.render();
+  assert.equal(findAll(loading, (n) => n.props && n.props.className === 'dsm-card')[0].props['data-state'], 'loading');
+  assert.equal(mermaid.dom.scripts().length, 4);
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[3].onload();
+  await settle();
+  const cards = findAll(mermaid.render(), (n) => n.props && n.props.className === 'dsm-card');
+  assert.equal(cards[0].props['data-state'], 'ready');
+  assert.equal(findAll(mermaid.render(), (n) => n.props && n.props.className === 'dsm-diagram').length, 1);
+});
+
+test('a render error propagates to the error boundary', async () => {
+  const mermaid = loadMermaid();
+  mermaid.render();
+  const standIn = mermaidEngineStandIn({ failRender: true });
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[0].onload();
+  await settle();
+  assert.throws(() => mermaid.render(), /diagram syntax is broken/);
+});
+
+test('follows the dark theme from the body attribute', async () => {
+  const mermaid = loadMermaid({ domOptions: { dark: true } });
+  mermaid.render();
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[0].onload();
+  await settle();
+  mermaid.render();
+  assert.deepEqual(plain(standIn.calls.initialize), [{ startOnLoad: false, securityLevel: 'strict', theme: 'dark' }]);
+});
+
+test('theme detection falls back to the root color scheme', async () => {
+  const mermaid = loadMermaid({ getComputedStyle: () => ({ colorScheme: 'dark' }) });
+  mermaid.render();
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[0].onload();
+  await settle();
+  mermaid.render();
+  assert.deepEqual(standIn.calls.initialize.map((config) => config.theme), ['dark']);
+});
+
+test('theme detection falls back to the system scheme', async () => {
+  const mermaid = loadMermaid({ domOptions: { mediaDark: true } });
+  mermaid.render();
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[0].onload();
+  await settle();
+  mermaid.render();
+  assert.deepEqual(standIn.calls.initialize.map((config) => config.theme), ['dark']);
+});
+
+test('a theme flip re-renders the diagram with the new theme', async () => {
+  const mermaid = loadMermaid();
+  mermaid.render();
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[0].onload();
+  await settle();
+  mermaid.render();
+  assert.deepEqual(standIn.calls.initialize.map((config) => config.theme), ['default']);
+  assert.equal(standIn.calls.render.length, 1);
+  mermaid.dom.body.dark = true;
+  mermaid.dom.observers[0].callback();
+  mermaid.render();
+  await settle();
+  const cards = findAll(mermaid.render(), (n) => n.props && n.props.className === 'dsm-card');
+  assert.equal(cards[0].props['data-state'], 'ready');
+  assert.deepEqual(standIn.calls.initialize.map((config) => config.theme), ['default', 'dark']);
+  assert.equal(standIn.calls.render.length, 2);
+  assert.notEqual(standIn.calls.render[1].id, standIn.calls.render[0].id);
+});
+
+test('the source toggle switches between diagram and source views', async () => {
+  const mermaid = loadMermaid();
+  mermaid.render();
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[0].onload();
+  await settle();
+  let tree = mermaid.render();
+  const tools = findAll(tree, (n) => n.props && n.props.className === 'dsm-tool');
+  assert.equal(tools.length, 2);
+  assert.equal(tools[0].children[0], 'mermaidSource');
+  assert.equal(tools[1].children[0], 'mermaidFullscreen');
+  assert.equal(tools[0].props['aria-pressed'], false);
+  tools[0].props.onClick();
+  tree = mermaid.render();
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-source').length, 1);
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-source')[0].children[0], MERMAID_CODE);
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-diagram').length, 0);
+  const pressed = findAll(tree, (n) => n.props && n.props.className === 'dsm-tool')[0];
+  assert.equal(pressed.props['aria-pressed'], true);
+  pressed.props.onClick();
+  tree = mermaid.render();
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-diagram').length, 1);
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-source').length, 0);
+});
+
+test('the fullscreen button opens and closes the fixed layer', async () => {
+  const mermaid = loadMermaid({ meta: '发布流程' });
+  mermaid.render();
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[0].onload();
+  await settle();
+  let tree = mermaid.render();
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-overlay').length, 0);
+  const fullscreen = findAll(tree, (n) => n.props && n.props.className === 'dsm-tool')[1];
+  fullscreen.props.onClick();
+  tree = mermaid.render();
+  const overlays = findAll(tree, (n) => n.props && n.props.className === 'dsm-overlay');
+  assert.equal(overlays.length, 1);
+  assert.equal(overlays[0].props.role, 'dialog');
+  assert.equal(overlays[0].props['aria-modal'], 'true');
+  assert.equal(overlays[0].props['aria-label'], '发布流程');
+  assert.equal(mermaid.dom.body.style.overflow, 'hidden');
+  const stages = findAll(tree, (n) => n.props && n.props.className === 'dsm-overlay-stage');
+  assert.equal(stages[0].props.dangerouslySetInnerHTML.__html, MERMAID_SVG);
+  const close = findAll(tree, (n) => n.props && n.props.className === 'dsm-overlay-close')[0];
+  assert.equal(close.props['aria-label'], 'mermaidClose');
+  close.props.onClick();
+  tree = mermaid.render();
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-overlay').length, 0);
+});
+
+test('Escape closes the fullscreen layer and other keys do not', async () => {
+  const mermaid = loadMermaid();
+  mermaid.render();
+  const standIn = mermaidEngineStandIn();
+  mermaid.window.mermaid = standIn.engine;
+  mermaid.dom.scripts()[0].onload();
+  await settle();
+  let tree = mermaid.render();
+  findAll(tree, (n) => n.props && n.props.className === 'dsm-tool')[1].props.onClick();
+  mermaid.render();
+  assert.equal(mermaid.dom.keydown.length, 1);
+  mermaid.dom.keydown[0]({ key: 'Enter' });
+  assert.equal(findAll(mermaid.render(), (n) => n.props && n.props.className === 'dsm-overlay').length, 1);
+  mermaid.dom.keydown[0]({ key: 'Escape' });
+  tree = mermaid.render();
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsm-overlay').length, 0);
+});
+

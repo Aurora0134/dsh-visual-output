@@ -1,6 +1,7 @@
 /**
  * Browser half of dsh-visualizer: the inline card shown where a show_visual
- * call appears, and the chart drawn from a dsh-ui Markdown fence.
+ * call appears, the chart drawn from a dsh-ui Markdown fence, and the
+ * mermaid diagram rendered by the networked engine.
  *
  * Host contract this file depends on:
  *  - window.__ModuleLoader__.load({ id, factory }); id equals the package name.
@@ -16,6 +17,13 @@
  *    VisualCard at the fence position, an unparsed streaming body shows the
  *    preparing skeleton, and a settled invalid body returns children
  *    untouched. meta, when the host passes it, is the fence's title.
+ *  - The same fence slot with key 'mermaid' receives { code, streaming, meta,
+ *    children }; a settled non-empty body loads the mermaid engine from a CDN
+ *    chain (npmmirror, jsdelivr, unpkg; one shared script per page),
+ *    initializes it strict, and injects the engine-produced SVG inline with a
+ *    source toggle and a fullscreen stage; a streaming body shows the
+ *    preparing skeleton; a body whose engine never arrives degrades to the
+ *    source with the offline notice and a preview retry.
  *  - The dsh-ui fence has two layers: this card layer (order -100, outermost)
  *    and the chart layer (order 0, inner). A body that parses to component
  *    objects renders as a component card here; a top-level chart object, an
@@ -33,7 +41,10 @@
  * The SVG is parsed and re-validated here, not trusted from the Host: the tool
  * arguments are persisted with the conversation, so a Host bug or an old
  * payload must not be able to reach innerHTML. Every node becomes a React
- * element; no dangerouslySetInnerHTML and no DOMParser anywhere in this file.
+ * element; no DOMParser anywhere in this file. The mermaid layer is the one
+ * markup-injection site: it injects the SVG string the mermaid engine itself
+ * produced under securityLevel 'strict', never model-authored markup, so the
+ * engine's sanitizer is that path's trust boundary.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-visualizer',
@@ -53,6 +64,17 @@ window.__ModuleLoader__.load({
     const FENCE = 'conversation.chat.markdown.fence';
     const FENCE_KEY = 'dsh-ui';
     const VISUAL_FENCE_KEY = 'dsh-visual';
+    const MERMAID_FENCE_KEY = 'mermaid';
+
+    /** The one mermaid version every CDN source in the chain serves. */
+    const MERMAID_VERSION = '11.4.1';
+
+    /** The CDN chain, in fallback order. */
+    const MERMAID_URLS = [
+      'https://registry.npmmirror.com/mermaid/' + MERMAID_VERSION + '/files/dist/mermaid.min.js',
+      'https://cdn.jsdelivr.net/npm/mermaid@' + MERMAID_VERSION + '/dist/mermaid.min.js',
+      'https://unpkg.com/npm/mermaid@' + MERMAID_VERSION + '/dist/mermaid.min.js',
+    ];
     const CHART_COLORS = ['#4f83f2', '#23b5a5', '#e0a63f', '#dd5c5c', '#8f7ce6', '#38a8e0'];
     const TAGS = {
       svg: 'svg',
@@ -89,6 +111,11 @@ window.__ModuleLoader__.load({
       cardMulti: '多选',
       cardSubmit: '提交选择',
       cardResend: '让它重发',
+      mermaidOffline: '图表渲染需要联网，当前显示源码',
+      mermaidPreview: '预览',
+      mermaidFullscreen: '全屏',
+      mermaidSource: '源码',
+      mermaidClose: '退出全屏',
     };
     const en = {
       untitled: 'Visual',
@@ -107,6 +134,11 @@ window.__ModuleLoader__.load({
       cardMulti: 'Multi-select',
       cardSubmit: 'Submit choices',
       cardResend: 'Ask it to resend',
+      mermaidOffline: 'Rendering this diagram requires a network connection; the source is shown',
+      mermaidPreview: 'Preview',
+      mermaidFullscreen: 'Fullscreen',
+      mermaidSource: 'Source',
+      mermaidClose: 'Exit fullscreen',
     };
 
     const CSS = [
@@ -305,6 +337,56 @@ window.__ModuleLoader__.load({
       'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}',
       '.dsvc-skip-broken{border-left:2px solid var(--dsw-alias-state-warn-primary)}',
       '.dsvc-skip-name{font-family:ui-monospace,Consolas,monospace;font-size:11px;border:1px dashed var(--dsw-alias-border-l2);border-radius:5px;padding:1px 6px}',
+      // dsh-mermaid fence: card frame, degrade view, skeleton, fullscreen stage.
+      // The stage sits at 1050: above page content, below the 1100 modal layer.
+      '.dsm-card{display:flex;flex-direction:column;margin:6px 0;border:.5px solid var(--dsw-alias-border-l1);',
+      'border-radius:var(--dsw-radius-lg,10px);background:var(--dsw-alias-bg-layer-1,#fff);overflow:hidden}',
+      '.dsm-head{display:flex;align-items:center;gap:8px;padding:10px 12px 0;color:var(--dsw-alias-label-primary);',
+      'font-size:var(--dsh-content-font-size-secondary,13px);line-height:20px}',
+      '.dsm-mark{flex:none;display:inline-flex;color:var(--dsw-alias-label-caption)}',
+      '.dsm-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}',
+      '.dsm-tools{display:flex;gap:8px;padding:8px 12px 0}',
+      '.dsm-tool{border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);',
+      'color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-md,8px);padding:4px 12px;font:inherit;',
+      'font-size:12px;cursor:pointer}',
+      '.dsm-tool:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l2)}',
+      '.dsm-tool[aria-pressed="true"]{color:var(--dsw-alias-brand-primary);',
+      'border-color:color-mix(in oklab,var(--dsw-alias-brand-primary) 45%,transparent)}',
+      '.dsm-retry{align-self:flex-start;border:1px solid color-mix(in oklab,var(--dsw-alias-brand-primary) 55%,transparent);',
+      'color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-1,#fff);border-radius:var(--dsw-radius-md,8px);',
+      'padding:6px 16px;font:inherit;font-size:13px;cursor:pointer}',
+      '.dsm-tool:focus-visible,.dsm-retry:focus-visible,.dsm-overlay-close:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+      '.dsm-body{margin:8px 12px 10px;padding:10px;background:var(--dsw-alias-bg-layer-2);',
+      'border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,8px);overflow:auto}',
+      '.dsm-diagram{display:flex;justify-content:center;min-height:40px}',
+      '.dsm-diagram svg{height:auto}',
+      '.dsm-overlay-stage svg{max-width:100%!important;height:auto!important}',
+      '.dsm-source{margin:0;max-height:260px;overflow:auto;font-family:ui-monospace,Consolas,monospace;',
+      'font-size:12px;line-height:1.55;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;word-break:break-all}',
+      '.dsm-degrade{display:flex;flex-direction:column;gap:8px}',
+      '.dsm-notice{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:var(--dsw-radius-md,8px);',
+      'font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);',
+      'background:color-mix(in oklab,var(--dsw-alias-state-warn-primary) 10%,transparent);',
+      'border:.5px solid color-mix(in oklab,var(--dsw-alias-state-warn-primary) 30%,transparent)}',
+      '.dsm-skeleton{position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:8px;',
+      'min-height:180px;padding:16px;border-radius:inherit;overflow:hidden}',
+      '.dsm-skeleton::before{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,',
+      'rgba(127,134,143,.07) 45%,transparent 70%);animation:dsv-sweep 1.5s ease-in-out infinite}',
+      '.dsm-skel-line{height:10px;border-radius:5px;background:color-mix(in oklab,var(--dsw-alias-label-primary) 10%,transparent)}',
+      '.dsm-skel-line[data-w="80"]{width:80%}.dsm-skel-line[data-w="55"]{width:55%}.dsm-skel-line[data-w="35"]{width:35%}',
+      '.dsm-loading{position:relative;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}',
+      '@media (prefers-reduced-motion:reduce){.dsm-skeleton::before{animation:none}}',
+      '.dsm-overlay{position:fixed;inset:0;z-index:1050;display:flex;flex-direction:column;',
+      'background:color-mix(in oklab,var(--dsw-alias-bg-layer-1,#fff) 97%,transparent)}',
+      '.dsm-overlay-bar{display:flex;align-items:center;gap:12px;padding:10px 16px;',
+      'border-bottom:.5px solid var(--dsw-alias-border-l2)}',
+      '.dsm-overlay-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;',
+      'font-size:var(--dsh-content-font-size-secondary,14px);color:var(--dsw-alias-label-primary)}',
+      '.dsm-overlay-close{flex:none;margin-left:auto;display:inline-flex;align-items:center;justify-content:center;',
+      'width:30px;height:30px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);',
+      'color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-md,8px);cursor:pointer}',
+      '.dsm-overlay-close:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l2)}',
+      '.dsm-overlay-stage{flex:1;overflow:auto;display:flex;align-items:center;justify-content:center;padding:24px}',
       '@media (max-width:560px){.dsvc-compare{grid-template-columns:1fr 1fr}.dsvc-metric-val{font-size:22px}}',
     ].join('');
 
@@ -1377,6 +1459,389 @@ window.__ModuleLoader__.load({
       return props.children;
     }
 
+    /**
+     * Inject one classic script tag and settle on the browser's own load or
+     * error event. Nothing is read from the response: the UMD bundle either
+     * installs window.mermaid or it does not.
+     * @param {string} url the CDN URL to try
+     * @returns {Promise<string>} the URL, once the tag has loaded
+     */
+    function injectMermaidScript(url) {
+      return new Promise(function (resolve, reject) {
+        if (typeof document === 'undefined' || document === null
+          || typeof document.createElement !== 'function'
+          || document.head === null || document.head === undefined
+          || typeof document.head.appendChild !== 'function') {
+          reject(new Error('no document head to receive ' + url));
+          return;
+        }
+        const tag = document.createElement('script');
+        tag.src = url;
+        tag.onload = function () { resolve(url); };
+        tag.onerror = function () { reject(new Error('failed to load ' + url)); };
+        document.head.appendChild(tag);
+      });
+    }
+
+    let mermaidEngine = null;
+    let mermaidLoading = null;
+
+    /**
+     * The mermaid engine for this page: one shared script load that walks the
+     * CDN chain in order. A chain that fails everywhere clears the in-flight
+     * slot so a later attempt starts the chain over, and its rejection
+     * carries dshMermaidLoad so the card can tell a missing engine apart from
+     * a diagram the engine refused to draw.
+     * @returns {Promise<object>} the window.mermaid engine
+     */
+    function ensureMermaid() {
+      if (mermaidEngine !== null) return Promise.resolve(mermaidEngine);
+      if (mermaidLoading !== null) return mermaidLoading;
+      let index = 0;
+      const attempt = function () {
+        if (index >= MERMAID_URLS.length) {
+          const failure = new Error('mermaid ' + MERMAID_VERSION + ': every CDN source failed');
+          failure.dshMermaidLoad = true;
+          return Promise.reject(failure);
+        }
+        const url = MERMAID_URLS[index];
+        index += 1;
+        return injectMermaidScript(url).then(function () {
+          const engine = typeof window === 'undefined' ? undefined : window.mermaid;
+          if (engine === null || engine === undefined) {
+            throw new Error('window.mermaid is still missing after loading ' + url);
+          }
+          return engine;
+        }).catch(function () {
+          return attempt();
+        });
+      };
+      mermaidLoading = attempt().then(function (engine) {
+        mermaidEngine = engine;
+        mermaidLoading = null;
+        return engine;
+      }, function (error) {
+        mermaidLoading = null;
+        throw error;
+      });
+      return mermaidLoading;
+    }
+
+    let mermaidRenderIds = 0;
+
+    /**
+     * A fresh DOM id for one mermaid render. The engine keys temporary
+     * elements and generated CSS by it, so ids must never repeat.
+     * @returns {string} the render id
+     */
+    function nextMermaidId() {
+      mermaidRenderIds += 1;
+      return 'dsh-mermaid-' + mermaidRenderIds;
+    }
+
+    /**
+     * The desktop's resolved scheme as a mermaid theme name. The theme
+     * presenter flips the boolean body attribute data-ds-dark-theme; the boot
+     * style also declares :root{color-scheme}; the system scheme is the last
+     * resort. Every step is best-effort and falls through on failure.
+     * @returns {string} 'dark' or 'default'
+     */
+    function mermaidTheme() {
+      try {
+        if (typeof document !== 'undefined' && document !== null && document.body !== null
+          && document.body !== undefined && typeof document.body.hasAttribute === 'function'
+          && document.body.hasAttribute('data-ds-dark-theme')) {
+          return 'dark';
+        }
+      } catch (error) {
+        // The next probe decides.
+      }
+      try {
+        if (typeof getComputedStyle === 'function' && typeof document !== 'undefined'
+          && document !== null && document.documentElement !== null
+          && document.documentElement !== undefined) {
+          const scheme = getComputedStyle(document.documentElement).colorScheme;
+          if (typeof scheme === 'string' && scheme.indexOf('dark') >= 0) return 'dark';
+        }
+      } catch (error) {
+        // The last probe decides.
+      }
+      try {
+        if (typeof matchMedia === 'function'
+          && matchMedia('(prefers-color-scheme: dark)').matches === true) {
+          return 'dark';
+        }
+      } catch (error) {
+        // Light is the safe default.
+      }
+      return 'default';
+    }
+
+    /**
+     * The current theme plus a live subscription to its flips: the body
+     * attribute the presenter toggles, and the system scheme behind a
+     * 'system' preference. Returns the mermaid theme name.
+     * @returns {string} 'dark' or 'default'
+     */
+    function useMermaidTheme() {
+      const state = React.useState(mermaidTheme);
+      const value = state[0];
+      const setTheme = state[1];
+      React.useEffect(function () {
+        let observer = null;
+        let media = null;
+        let mediaHandler = null;
+        try {
+          if (typeof MutationObserver === 'function' && typeof document !== 'undefined'
+            && document !== null && document.body !== null && document.body !== undefined) {
+            observer = new MutationObserver(function () {
+              setTheme(mermaidTheme());
+            });
+            observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
+          }
+          if (typeof matchMedia === 'function') {
+            media = matchMedia('(prefers-color-scheme: dark)');
+            if (media !== null && media !== undefined && typeof media.addEventListener === 'function') {
+              mediaHandler = function () { setTheme(mermaidTheme()); };
+              media.addEventListener('change', mediaHandler);
+            }
+          }
+        } catch (error) {
+          // Subscriptions are best-effort; the current value still applies.
+        }
+        return function () {
+          try {
+            if (observer !== null && typeof observer.disconnect === 'function') observer.disconnect();
+            if (media !== null && media !== undefined && mediaHandler !== null
+              && typeof media.removeEventListener === 'function') {
+              media.removeEventListener('change', mediaHandler);
+            }
+          } catch (error) {
+            // Teardown is best-effort too.
+          }
+        };
+      }, []);
+      return value;
+    }
+
+    /**
+     * The preparing view while a fence streams or the engine works: the same
+     * skeleton shape the other fences show. While a fence streams it also
+     * prefetches the engine, so the settled body can render without paying
+     * the CDN latency after the text is final.
+     */
+    function MermaidPreparing(props) {
+      const t = typeof props.t === 'function' ? props.t : function (key) { return key; };
+      React.useEffect(function () {
+        if (props.prefetch !== true) return undefined;
+        ensureMermaid().catch(function () {
+          // The settle path reports load failures; the skeleton stays quiet.
+        });
+        return undefined;
+      }, []);
+      return h(
+        'div',
+        { className: 'dsm-skeleton', 'aria-busy': true },
+        h('div', { className: 'dsm-skel-line', 'data-w': '80' }),
+        h('div', { className: 'dsm-skel-line', 'data-w': '55' }),
+        h('div', { className: 'dsm-skel-line', 'data-w': '35' }),
+        h('div', { className: 'dsm-loading' }, t('drawing')),
+      );
+    }
+
+    /** The header glyph: one box flowing into another. */
+    function mermaidMark() {
+      return h(
+        'svg',
+        { viewBox: '0 0 16 16', width: 14, height: 14, focusable: 'false' },
+        h('rect', { x: 1.5, y: 2.5, width: 5.5, height: 4, rx: 1.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2 }),
+        h('rect', { x: 9, y: 9.5, width: 5.5, height: 4, rx: 1.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2 }),
+        h('path', { d: 'M4.25 6.5V9.75H7.6', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+        h('path', { d: 'M6.5 8.35 7.6 9.75 6.5 11.15', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+      );
+    }
+
+    /**
+     * One mermaid fence body: the engine's diagram, the source behind a
+     * toggle, the preparing skeleton while the engine works, and the offline
+     * degrade with a retry. An engine that never arrives shows the source and
+     * the notice; a diagram the engine refuses throws during render so the
+     * boundary card takes over, the same failure surface the dsh-visual path
+     * already owns. The injected markup is the engine's own output under
+     * securityLevel 'strict': the engine's sanitizer, not a client whitelist,
+     * is this path's trust boundary.
+     */
+    function MermaidCard(props) {
+      const t = props.t;
+      const code = props.code;
+      const title = typeof props.title === 'string' && props.title !== '' ? props.title : t('untitled');
+      const theme = useMermaidTheme();
+      const renderState = React.useState({ status: 'loading', svg: null, error: null });
+      const state = renderState[0];
+      const setRenderState = renderState[1];
+      const viewState = React.useState('diagram');
+      const view = viewState[0];
+      const setView = viewState[1];
+      const fullscreenState = React.useState(false);
+      const fullscreen = fullscreenState[0];
+      const setFullscreen = fullscreenState[1];
+      const attemptState = React.useState(0);
+      const attempts = attemptState[0];
+      const setAttempts = attemptState[1];
+
+      React.useEffect(function () {
+        let cancelled = false;
+        setRenderState({ status: 'loading', svg: null, error: null });
+        ensureMermaid().then(function (engine) {
+          if (cancelled) return undefined;
+          engine.initialize({ startOnLoad: false, securityLevel: 'strict', theme: theme });
+          return Promise.resolve(engine.render(nextMermaidId(), code)).then(function (result) {
+            if (cancelled) return undefined;
+            setRenderState({
+              status: 'ready',
+              svg: result !== null && result !== undefined && typeof result.svg === 'string' ? result.svg : '',
+              error: null,
+            });
+            return undefined;
+          });
+        }).catch(function (error) {
+          if (cancelled) return;
+          const failure = error !== null && error !== undefined && error instanceof Error
+            ? error : new Error(String(error));
+          if (failure.dshMermaidLoad === true) {
+            setRenderState({ status: 'offline', svg: null, error: null });
+          } else {
+            setRenderState({ status: 'error', svg: null, error: failure });
+          }
+        });
+        return function () { cancelled = true; };
+      }, [code, theme, attempts]);
+
+      if (state.status === 'error') throw state.error;
+
+      let body;
+      if (state.status === 'ready') {
+        body = view === 'source'
+          ? h('pre', { className: 'dsm-source' }, code)
+          : h('div', { className: 'dsm-diagram', dangerouslySetInnerHTML: { __html: state.svg } });
+      } else if (state.status === 'offline') {
+        body = h(
+          'div',
+          { className: 'dsm-degrade' },
+          h('div', { className: 'dsm-notice', role: 'note' }, t('mermaidOffline')),
+          h('pre', { className: 'dsm-source' }, code),
+          h('button', {
+            type: 'button',
+            className: 'dsm-retry',
+            onClick: function () {
+              setView('diagram');
+              setAttempts(attempts + 1);
+            },
+          }, t('mermaidPreview')),
+        );
+      } else {
+        body = h(MermaidPreparing, { t: t });
+      }
+
+      return h(
+        'figure',
+        { className: 'dsm-card', 'data-state': state.status },
+        h(
+          'div',
+          { className: 'dsm-head' },
+          h('span', { className: 'dsm-mark', 'aria-hidden': true }, mermaidMark()),
+          h('span', { className: 'dsm-title', title: title }, title),
+        ),
+        state.status === 'ready' ? h(
+          'div',
+          { className: 'dsm-tools' },
+          h('button', {
+            type: 'button',
+            className: 'dsm-tool',
+            'aria-pressed': view === 'source',
+            onClick: function () { setView(view === 'source' ? 'diagram' : 'source'); },
+          }, t('mermaidSource')),
+          h('button', {
+            type: 'button',
+            className: 'dsm-tool',
+            onClick: function () { setFullscreen(true); },
+          }, t('mermaidFullscreen')),
+        ) : null,
+        h('div', { className: 'dsm-body' }, body),
+        fullscreen === true && state.status === 'ready' ? h(MermaidFullscreen, {
+          svg: state.svg,
+          title: title,
+          t: t,
+          onClose: function () { setFullscreen(false); },
+        }) : null,
+      );
+    }
+
+    /**
+     * The fullscreen stage: the same engine SVG enlarged, the fence title,
+     * and Escape or the close glyph to leave. The page scroll locks while it
+     * is open and unlocks when the layer unmounts.
+     */
+    function MermaidFullscreen(props) {
+      React.useEffect(function () {
+        if (typeof document === 'undefined' || document === null) return undefined;
+        const onKey = function (event) {
+          if (event !== null && event !== undefined && event.key === 'Escape') props.onClose();
+        };
+        const body = document.body;
+        const hasBody = body !== null && body !== undefined && body.style !== null && body.style !== undefined;
+        const previousOverflow = hasBody ? body.style.overflow : undefined;
+        if (typeof document.addEventListener === 'function') document.addEventListener('keydown', onKey);
+        if (hasBody) body.style.overflow = 'hidden';
+        return function () {
+          if (typeof document.removeEventListener === 'function') document.removeEventListener('keydown', onKey);
+          if (hasBody) body.style.overflow = previousOverflow;
+        };
+      }, []);
+      return h(
+        'div',
+        { className: 'dsm-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': props.title },
+        h(
+          'div',
+          { className: 'dsm-overlay-bar' },
+          h('span', { className: 'dsm-overlay-title' }, props.title),
+          h('button', {
+            type: 'button',
+            className: 'dsm-overlay-close',
+            'aria-label': props.t('mermaidClose'),
+            onClick: props.onClose,
+          }, svgCross()),
+        ),
+        h('div', { className: 'dsm-overlay-stage', dangerouslySetInnerHTML: { __html: props.svg } }),
+      );
+    }
+
+    /**
+     * One mermaid Markdown fence: a settled non-empty body renders the card;
+     * a streaming body shows the preparing skeleton, because the engine
+     * cannot parse a partial diagram, so rendering waits for the final text —
+     * the same stream/settle split the dsh-visual layer uses; an empty
+     * settled body keeps the original code block.
+     */
+    function MermaidFenceLayer(props) {
+      const t = typeof props.t === 'function' ? props.t : function (key) { return key; };
+      const code = typeof props.code === 'string' ? props.code : '';
+      const meta = typeof props.meta === 'string' ? props.meta.trim() : '';
+      const title = meta === '' ? null : meta.slice(0, 80);
+      const streaming = props.streaming === true;
+      if (streaming) {
+        return h(MermaidPreparing, { t: t, prefetch: true });
+      }
+      if (code.trim() === '') {
+        return props.children;
+      }
+      return h(
+        VisualBoundary,
+        { fallback: t('boundary'), fallbackHint: t('failedHint') },
+        h(MermaidCard, { code: code, title: title, t: t }),
+      );
+    }
+
     /** Install the card stylesheet once and drop it again on teardown. */
     function installStyles() {
       const tagId = 'dsh-visualizer/card';
@@ -1453,6 +1918,15 @@ window.__ModuleLoader__.load({
             );
           });
         }, 'dsh-visualizer: visual fence');
+
+        ctx.effect(function () {
+          return ctx.slots.inject(FENCE, function () {
+            return ctx.slots.register(
+              { name: FENCE, key: MERMAID_FENCE_KEY, id: 'dsh-visualizer/fence/mermaid', locale: NS },
+              MermaidFenceLayer,
+            );
+          });
+        }, 'dsh-visualizer: mermaid fence');
       },
     };
   },

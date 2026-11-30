@@ -36,7 +36,7 @@ function harness(config = {}) {
 test('registers the guide tool and the routing prompt section', () => {
   const h = harness();
   assert.deepEqual(h.tools.map((entry) => entry.definition.name), ['visual_guide']);
-  assert.equal(h.sections.length, 2);
+  assert.equal(h.sections.length, 3);
   const text = h.sections[0].text({ scope: undefined, toolSet: undefined });
   assert.equal(text.includes('dsh-ui'), true);
   assert.equal(text.includes('dsh-visual'), true);
@@ -95,4 +95,32 @@ test('guide returns the six sections', () => {
     assert.equal(guide.includes(heading), true, heading);
   }
   assert.equal(guide.includes('show_visual'), false);
+});
+
+test('registers the mermaid prompt section with the approved guidance', () => {
+  const h = harness();
+  const section = h.sections.find((candidate) => candidate.name === 'mermaid-fence');
+  assert.equal(typeof section, 'object');
+  assert.equal(section.order, 2902);
+  assert.equal(
+    section.text(),
+    '解释流程或实体关系时优先 dsh-visual 围栏（离线、像素可控）；节点超过约 12 个或用户指定 mermaid 时输出 mermaid 围栏（联网渲染、离线显示源码）。',
+  );
+  assert.equal(h.sections.map((candidate) => candidate.order).join(','), '2900,2901,2902');
+});
+
+test('mermaid guidance can be turned off without touching the other sections', () => {
+  const off = harness({ mermaid: false });
+  const section = off.sections.find((candidate) => candidate.name === 'mermaid-fence');
+  assert.equal(section.text(), '');
+  const routing = off.sections[0].text({ scope: undefined, toolSet: undefined });
+  assert.equal(routing.includes('dsh-visual'), true);
+  const cards = off.sections.find((candidate) => candidate.name === 'ui-cards');
+  assert.equal(cards.text().includes('指标卡'), true);
+});
+
+test('disabling the plugin empties the mermaid guidance too', () => {
+  const off = harness({ enabled: false });
+  const section = off.sections.find((candidate) => candidate.name === 'mermaid-fence');
+  assert.equal(section.text(), '');
 });

@@ -1,12 +1,14 @@
 /**
  * Host half of dsh-visualizer.
  *
- * One tool and three Markdown fences, all rendered by the Client:
+ * One tool and four Markdown fences, all rendered by the Client:
  *   visual_guide  - returns the design contract the model should follow
  *   dsh-ui fence  - the Client draws a data chart or a component card from a
  *                   dsh-ui code block; card clicks send the answer back as a
  *                   queued or steering user message through the session channel
  *   dsh-visual fence - the Client draws an SVG card from a dsh-visual code block
+ *   mermaid fence - the Client renders a Mermaid diagram by loading the
+ *                   engine from a CDN at view time; offline it shows the source
  *
  * The SVG travels as reply Markdown: the model writes one ```dsh-visual fence
  * whose body is a complete SVG document, and the message itself is the
@@ -53,6 +55,9 @@ const VISUAL_GUIDANCE = [
 const CARDS_GUIDANCE =
   '给出关键数字结论时，在结论附近输出 dsh-ui 指标卡代码块（type: metric，或 stack 组合 metric/text/callout）。计划进度用 steps、方案对比用 compare、风险提示用 callout（tone: good/warn/bad/info）。需要用户决策时优先调用 ask_user_question 工具；回复中的选项摘要可用 options 卡，用户点击卡片即可回传选择。';
 
+const MERMAID_GUIDANCE =
+  '解释流程或实体关系时优先 dsh-visual 围栏（离线、像素可控）；节点超过约 12 个或用户指定 mermaid 时输出 mermaid 围栏（联网渲染、离线显示源码）。';
+
 /**
  * Register the Host half.
  * @param {object} ctx Cordis context
@@ -62,6 +67,7 @@ export function apply(ctx, config = {}) {
   const enabled = config.enabled !== false;
   const charts = config.charts !== false;
   const cards = config.cards !== false;
+  const mermaid = config.mermaid !== false;
 
   ctx.tools.register(
     {
@@ -95,5 +101,11 @@ export function apply(ctx, config = {}) {
     name: 'ui-cards',
     order: SECTION_ORDER + 1,
     text: () => (enabled && cards ? CARDS_GUIDANCE : ''),
+  });
+
+  ctx.systemPrompt.section({
+    name: 'mermaid-fence',
+    order: SECTION_ORDER + 2,
+    text: () => (enabled && mermaid ? MERMAID_GUIDANCE : ''),
   });
 }

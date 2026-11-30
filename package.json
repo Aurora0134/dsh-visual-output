@@ -9,7 +9,7 @@
   "homepage": "https://github.com/Aurora0134/dsh-visual-output#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Aurora0134/dsh-visual-output.git"
+    "url": "git+https://github.com/Aurora0134/dsh-visual-output.git"
   },
   "bugs": {
     "url": "https://github.com/Aurora0134/dsh-visual-output/issues"

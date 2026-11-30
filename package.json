@@ -6,6 +6,14 @@
   "icon": "./icon.svg",
   "author": "Aurora0134",
   "license": "MIT",
+  "homepage": "https://github.com/Aurora0134/dsh-visual-output#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aurora0134/dsh-visual-output.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Aurora0134/dsh-visual-output/issues"
+  },
   "keywords": [
     "deepseek-harness",
     "dsh-plugin",

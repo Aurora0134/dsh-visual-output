@@ -923,7 +923,7 @@ test('a load failure degrades to the source with the offline notice', async () =
   mermaid.dom.scripts()[2].onerror();
   await settle();
   assert.equal(mermaid.dom.scripts().length, 3);
-  assert.equal(mermaid.dom.scripts()[2].src, 'https://unpkg.com/npm/mermaid@11.4.1/dist/mermaid.min.js');
+  assert.equal(mermaid.dom.scripts()[2].src, 'https://unpkg.com/mermaid@11.4.1/dist/mermaid.min.js');
   const tree = mermaid.render();
   const cards = findAll(tree, (n) => n.props && n.props.className === 'dsm-card');
   assert.equal(cards[0].props['data-state'], 'offline');

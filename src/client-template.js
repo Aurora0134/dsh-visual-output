@@ -73,7 +73,7 @@ window.__ModuleLoader__.load({
     const MERMAID_URLS = [
       'https://registry.npmmirror.com/mermaid/' + MERMAID_VERSION + '/files/dist/mermaid.min.js',
       'https://cdn.jsdelivr.net/npm/mermaid@' + MERMAID_VERSION + '/dist/mermaid.min.js',
-      'https://unpkg.com/npm/mermaid@' + MERMAID_VERSION + '/dist/mermaid.min.js',
+      'https://unpkg.com/mermaid@' + MERMAID_VERSION + '/dist/mermaid.min.js',
     ];
     const CHART_COLORS = ['#4f83f2', '#23b5a5', '#e0a63f', '#dd5c5c', '#8f7ce6', '#38a8e0'];
     const TAGS = {

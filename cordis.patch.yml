@@ -6,3 +6,4 @@
       config:
         enabled: true
         charts: true
+        cards: true

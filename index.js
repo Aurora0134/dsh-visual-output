@@ -1,9 +1,11 @@
 /**
  * Host half of dsh-visualizer.
  *
- * One tool and two Markdown fences, both rendered by the Client:
+ * One tool and three Markdown fences, all rendered by the Client:
  *   visual_guide  - returns the design contract the model should follow
- *   dsh-ui fence  - the Client draws a data chart from a dsh-ui code block
+ *   dsh-ui fence  - the Client draws a data chart or a component card from a
+ *                   dsh-ui code block; card clicks send the answer back as a
+ *                   queued or steering user message through the session channel
  *   dsh-visual fence - the Client draws an SVG card from a dsh-visual code block
  *
  * The SVG travels as reply Markdown: the model writes one ```dsh-visual fence
@@ -48,6 +50,9 @@ const VISUAL_GUIDANCE = [
   '绘图前先调用 `visual_guide` 读取画布、配色与硬性限制。同一组信息只画一次，每轮最多 3 张；用户没有要图、或一句话和表格能说清时，不要画。',
 ].join('\n');
 
+const CARDS_GUIDANCE =
+  '给出关键数字结论时，在结论附近输出 dsh-ui 指标卡代码块（type: metric，或 stack 组合 metric/text/callout）。计划进度用 steps、方案对比用 compare、风险提示用 callout（tone: good/warn/bad/info）。需要用户决策时优先调用 ask_user_question 工具；回复中的选项摘要可用 options 卡，用户点击卡片即可回传选择。';
+
 /**
  * Register the Host half.
  * @param {object} ctx Cordis context
@@ -56,6 +61,7 @@ const VISUAL_GUIDANCE = [
 export function apply(ctx, config = {}) {
   const enabled = config.enabled !== false;
   const charts = config.charts !== false;
+  const cards = config.cards !== false;
 
   ctx.tools.register(
     {
@@ -83,5 +89,11 @@ export function apply(ctx, config = {}) {
       if (ctx.tools.get(GUIDE_TOOL, scope, toolSet) !== undefined) parts.push(VISUAL_GUIDANCE);
       return parts.length > 1 ? parts.join('\n\n') : '';
     },
+  });
+
+  ctx.systemPrompt.section({
+    name: 'ui-cards',
+    order: SECTION_ORDER + 1,
+    text: () => (enabled && cards ? CARDS_GUIDANCE : ''),
   });
 }

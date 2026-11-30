@@ -36,12 +36,38 @@ function harness(config = {}) {
 test('registers the guide tool and the routing prompt section', () => {
   const h = harness();
   assert.deepEqual(h.tools.map((entry) => entry.definition.name), ['visual_guide']);
-  assert.equal(h.sections.length, 1);
+  assert.equal(h.sections.length, 2);
   const text = h.sections[0].text({ scope: undefined, toolSet: undefined });
   assert.equal(text.includes('dsh-ui'), true);
   assert.equal(text.includes('dsh-visual'), true);
   assert.equal(text.includes('visual_guide'), true);
   assert.equal(text.includes('show_visual'), false);
+});
+
+test('registers the ui-cards prompt section with the component guidance', () => {
+  const h = harness();
+  const section = h.sections.find((candidate) => candidate.name === 'ui-cards');
+  assert.equal(typeof section, 'object');
+  assert.equal(section.order, 2901);
+  const text = section.text();
+  assert.equal(text.includes('dsh-ui 指标卡代码块'), true);
+  assert.equal(text.includes('ask_user_question'), true);
+  assert.equal(text.includes('stack 组合 metric/text/callout'), true);
+  assert.equal(text.includes('options 卡'), true);
+});
+
+test('card guidance can be turned off without touching the routing section', () => {
+  const off = harness({ cards: false });
+  const section = off.sections.find((candidate) => candidate.name === 'ui-cards');
+  assert.equal(section.text(), '');
+  const routing = off.sections[0].text({ scope: undefined, toolSet: undefined });
+  assert.equal(routing.includes('dsh-ui'), true);
+});
+
+test('disabling the plugin empties the card guidance too', () => {
+  const off = harness({ enabled: false });
+  const section = off.sections.find((candidate) => candidate.name === 'ui-cards');
+  assert.equal(section.text(), '');
 });
 
 test('chart guidance can be turned off', () => {

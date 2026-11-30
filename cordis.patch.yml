@@ -2,8 +2,9 @@
 # scan reads that package's dsh.client declaration before serving client.js.
 - insert:
     - id: visualizer
-      name: dsh-visualizer
+      name: dsh-visual-output
       config:
         enabled: true
         charts: true
         cards: true
+        mermaid: true

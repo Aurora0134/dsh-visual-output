@@ -1,5 +1,5 @@
 /**
- * dsh-ui chart fence parsing and geometry for dsh-visualizer.
+ * dsh-ui chart fence parsing and geometry for dsh-visual-output.
  *
  * Pure JavaScript: no DOM, no React, no network. The client build inlines this
  * source beside the SVG normalizer; tests import it directly. A fence renders

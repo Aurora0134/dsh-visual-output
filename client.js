@@ -1,5 +1,5 @@
 /**
- * Browser half of dsh-visualizer: the inline card shown where a show_visual
+ * Browser half of dsh-visual-output: the inline card shown where a show_visual
  * call appears, the chart drawn from a dsh-ui Markdown fence, and the
  * mermaid diagram rendered by the networked engine.
  *
@@ -56,13 +56,13 @@
  * engine's sanitizer is that path's trust boundary.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-visualizer',
+  id: 'dsh-visual-output',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
 
     /**
-     * Strict SVG subset parser and whitelist normalizer for dsh-visualizer.
+     * Strict SVG subset parser and whitelist normalizer for dsh-visual-output.
      *
      * Pure JavaScript: no DOM, no React, no network. The Host imports it to reject
      * a bad payload before it reaches a conversation; the Client build inlines the
@@ -616,7 +616,7 @@ window.__ModuleLoader__.load({
 
 
     /**
-     * dsh-ui chart fence parsing and geometry for dsh-visualizer.
+     * dsh-ui chart fence parsing and geometry for dsh-visual-output.
      *
      * Pure JavaScript: no DOM, no React, no network. The client build inlines this
      * source beside the SVG normalizer; tests import it directly. A fence renders
@@ -1128,7 +1128,7 @@ window.__ModuleLoader__.load({
 
 
     /**
-     * dsh-ui component-card fence parsing and normalization for dsh-visualizer.
+     * dsh-ui component-card fence parsing and normalization for dsh-visual-output.
      *
      * Pure JavaScript: no DOM, no React, no network. The client build inlines this
      * source after the chart source, and imports from './chart.js' are stripped at
@@ -2198,7 +2198,7 @@ window.__ModuleLoader__.load({
     }
 
 
-    const NS = 'dsh-visualizer';
+    const NS = 'dsh-visual-output';
     const SLOT = 'tool.call.toolview';
     const TOOL = 'show_visual';
     const FENCE = 'conversation.chat.markdown.fence';
@@ -2668,7 +2668,7 @@ window.__ModuleLoader__.load({
         probeInfo = 'keys:' + keys + ' text:' + typeof (args && args.text) +
           ' value:' + typeof (args && args.value) + ' complete:' + typeof (args && args.complete) +
           ' stringLength:' + typeof (args && args.stringLength);
-        console.info('[dsh-visualizer] toolview args', probeInfo);
+        console.info('[dsh-visual-output] toolview args', probeInfo);
       } catch (error) {
         probeInfo = 'keys:unreadable';
       }
@@ -2833,7 +2833,7 @@ window.__ModuleLoader__.load({
       }
 
       componentDidCatch(error) {
-        console.error('[dsh-visualizer] visual card failed:', error);
+        console.error('[dsh-visual-output] visual card failed:', error);
       }
 
       render() {
@@ -3035,7 +3035,7 @@ window.__ModuleLoader__.load({
           return h('div', { className: 'dsv-chart-skeleton', 'aria-busy': true });
         }
       } catch (error) {
-        console.error('[dsh-visualizer] chart fence failed:', error);
+        console.error('[dsh-visual-output] chart fence failed:', error);
       }
       return props.children;
     }
@@ -3085,16 +3085,16 @@ window.__ModuleLoader__.load({
             if (outcome && typeof outcome.then === 'function') {
               outcome.then(function (result) {
                 if (!result || result.ok !== true) {
-                  console.error('[dsh-visualizer] card reply was not accepted');
+                  console.error('[dsh-visual-output] card reply was not accepted');
                 }
               }, function (error) {
-                console.error('[dsh-visualizer] card reply failed:', error);
+                console.error('[dsh-visual-output] card reply failed:', error);
               });
             }
             return true;
           }
         } catch (error) {
-          console.error('[dsh-visualizer] card reply failed:', error);
+          console.error('[dsh-visual-output] card reply failed:', error);
         }
         return false;
       };
@@ -4058,7 +4058,7 @@ window.__ModuleLoader__.load({
           return h('div', { className: 'dsv-cards-skeleton', 'aria-busy': true });
         }
       } catch (error) {
-        console.error('[dsh-visualizer] card fence failed:', error);
+        console.error('[dsh-visual-output] card fence failed:', error);
       }
       return props.children;
     }
@@ -4568,12 +4568,12 @@ window.__ModuleLoader__.load({
 
     /** Install the card stylesheet once and drop it again on teardown. */
     function installStyles() {
-      const tagId = 'dsh-visualizer/card';
+      const tagId = 'dsh-visual-output/card';
       if (typeof document === 'undefined' || document.querySelector('style[data-plugin-css="' + tagId + '"]')) {
         return function () {};
       }
       const tag = document.createElement('style');
-      tag.dataset.plugin = 'dsh-visualizer';
+      tag.dataset.plugin = 'dsh-visual-output';
       tag.dataset.pluginCss = tagId;
       tag.textContent = CSS;
       document.head.append(tag);
@@ -4588,9 +4588,9 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         ctx.effect(function () {
           return ctx.locale.register(NS, { zh: zh, en: en });
-        }, 'dsh-visualizer: dictionaries');
+        }, 'dsh-visual-output: dictionaries');
         const t = ctx.locale.bind(NS);
-        ctx.effect(installStyles, 'dsh-visualizer: card styles');
+        ctx.effect(installStyles, 'dsh-visual-output: card styles');
 
         const VisualRow = function VisualRow(props) {
           return h(
@@ -4607,16 +4607,16 @@ window.__ModuleLoader__.load({
               VisualRow,
             );
           });
-        }, 'dsh-visualizer: visual row');
+        }, 'dsh-visual-output: visual row');
 
         ctx.effect(function () {
           return ctx.slots.inject(FENCE, function () {
             return ctx.slots.register(
-              { name: FENCE, key: FENCE_KEY, id: 'dsh-visualizer/fence/dsh-ui', locale: NS, order: 0 },
+              { name: FENCE, key: FENCE_KEY, id: 'dsh-visual-output/fence/dsh-ui', locale: NS, order: 0 },
               ChartFenceLayer,
             );
           });
-        }, 'dsh-visualizer: chart fence');
+        }, 'dsh-visual-output: chart fence');
 
         const sendCardReply = makeCardSender(ctx);
         const CardFenceRow = function CardFenceRow(props) {
@@ -4628,29 +4628,29 @@ window.__ModuleLoader__.load({
             return ctx.slots.register(
               // Nested outside the chart layer: hoc layers nest by ascending
               // order, lowest outermost, and the chart layer sits at 0.
-              { name: FENCE, key: FENCE_KEY, id: 'dsh-visualizer/fence/dsh-ui-cards', locale: NS, order: -100 },
+              { name: FENCE, key: FENCE_KEY, id: 'dsh-visual-output/fence/dsh-ui-cards', locale: NS, order: -100 },
               CardFenceRow,
             );
           });
-        }, 'dsh-visualizer: card fence');
+        }, 'dsh-visual-output: card fence');
 
         ctx.effect(function () {
           return ctx.slots.inject(FENCE, function () {
             return ctx.slots.register(
-              { name: FENCE, key: VISUAL_FENCE_KEY, id: 'dsh-visualizer/fence/dsh-visual', locale: NS },
+              { name: FENCE, key: VISUAL_FENCE_KEY, id: 'dsh-visual-output/fence/dsh-visual', locale: NS },
               VisualFenceLayer,
             );
           });
-        }, 'dsh-visualizer: visual fence');
+        }, 'dsh-visual-output: visual fence');
 
         ctx.effect(function () {
           return ctx.slots.inject(FENCE, function () {
             return ctx.slots.register(
-              { name: FENCE, key: MERMAID_FENCE_KEY, id: 'dsh-visualizer/fence/mermaid', locale: NS },
+              { name: FENCE, key: MERMAID_FENCE_KEY, id: 'dsh-visual-output/fence/mermaid', locale: NS },
               MermaidFenceLayer,
             );
           });
-        }, 'dsh-visualizer: mermaid fence');
+        }, 'dsh-visual-output: mermaid fence');
       },
     };
   },

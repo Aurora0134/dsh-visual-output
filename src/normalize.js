@@ -1,5 +1,5 @@
 /**
- * Strict SVG subset parser and whitelist normalizer for dsh-visualizer.
+ * Strict SVG subset parser and whitelist normalizer for dsh-visual-output.
  *
  * Pure JavaScript: no DOM, no React, no network. The Host imports it to reject
  * a bad payload before it reaches a conversation; the Client build inlines the

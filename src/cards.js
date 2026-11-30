@@ -1,5 +1,5 @@
 /**
- * dsh-ui component-card fence parsing and normalization for dsh-visualizer.
+ * dsh-ui component-card fence parsing and normalization for dsh-visual-output.
  *
  * Pure JavaScript: no DOM, no React, no network. The client build inlines this
  * source after the chart source, and imports from './chart.js' are stripped at

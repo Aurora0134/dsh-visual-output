@@ -1,10 +1,20 @@
 {
-  "name": "dsh-visualizer",
+  "name": "dsh-visual-output",
   "version": "0.3.0",
-  "private": true,
   "type": "module",
-  "description": "Renders model-authored SVG visuals and dsh-ui data charts inline in the conversation.",
+  "description": "Renders model-authored SVG visuals, data charts, UI cards, and Mermaid diagrams inline in DeepSeek Harness conversations.",
   "icon": "./icon.svg",
+  "author": "Aurora0134",
+  "license": "MIT",
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "visualization",
+    "svg",
+    "chart",
+    "mermaid",
+    "ui-cards"
+  ],
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -20,11 +30,12 @@
     "locale/*.json",
     "docs",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "node scripts/build-client.mjs",
-    "test": "node --test test/host.test.mjs test/client.test.mjs test/cards.test.mjs test/normalize.test.mjs test/chart.test.mjs"
+    "prepack": "npm run build"
   },
   "dsh": {
     "bundle": {

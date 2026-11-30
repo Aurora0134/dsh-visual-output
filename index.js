@@ -1,5 +1,5 @@
 /**
- * Host half of dsh-visualizer.
+ * Host half of dsh-visual-output.
  *
  * One tool and four Markdown fences, all rendered by the Client:
  *   visual_guide  - returns the design contract the model should follow
@@ -21,7 +21,7 @@
  */
 import { GUIDE } from './src/guide.js';
 
-export const name = 'dsh-visualizer';
+export const name = 'dsh-visual-output';
 export const inject = ['tools', 'systemPrompt'];
 
 const GUIDE_TOOL = 'visual_guide';

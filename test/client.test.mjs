@@ -263,11 +263,13 @@ test('registers the card locale keys in both dictionaries', () => {
   const visualizer = dictionaries.filter((entry) => entry.namespace === 'dsh-visualizer');
   assert.equal(visualizer.length, 1);
   const { zh, en } = visualizer[0].dict;
-  for (const key of ['cardAnswered', 'cardExpired', 'cardWaiting', 'cardSingle', 'cardMulti', 'cardSubmit', 'cardResend']) {
+  for (const key of ['cardAnswered', 'cardExpired', 'cardWaiting', 'cardSingle', 'cardMulti', 'cardSubmit', 'cardResend', 'cardInteractive']) {
     assert.equal(typeof zh[key], 'string', key);
     assert.equal(typeof en[key], 'string', key);
   }
   assert.equal(zh.cardAnswered, '已回答');
+  assert.equal(zh.cardInteractive, '可交互内容');
+  assert.equal(en.cardInteractive, 'Interactive content');
   assert.equal(zh.cardWaiting, '等待回答');
   assert.equal(zh.cardSingle, '单选');
   assert.equal(zh.cardMulti, '多选');
@@ -445,8 +447,9 @@ test('a chart body and an unidentified body cascade to the inner layer', () => {
   const chart = renderCard(CHART_JSON);
   assert.equal(chart.tree, FALLBACK);
   assert.equal(chart.calls.length, 0);
-  const dialect = renderCard('{"items":[{"type":"stat","label":"a"}]}');
-  assert.equal(dialect.tree, FALLBACK);
+  // A body naming an unknown component stays unidentified for both layers.
+  const unidentified = renderCard('{"type":"mystery","x":1}');
+  assert.equal(unidentified.tree, FALLBACK);
 });
 
 test('damaged children render gray rows and keep the card', () => {
@@ -1319,3 +1322,275 @@ test('a settled mermaid body of only a title line keeps the original block', () 
   assert.equal(loadMermaid({ code: '只有标题\n' }).render(), FALLBACK);
 });
 
+
+// ----------------------------------------------------------------------
+// genui dialect rendering
+// ----------------------------------------------------------------------
+
+const GENUI_REPORT = JSON.stringify({
+  title: '周报生成器',
+  items: [
+    { type: 'stat', label: '本周产出', value: '8 份', delta: '+2' },
+    { type: 'stat', label: '覆盖项目', value: '5 个' },
+    { type: 'progress', label: '本周目标（10 份）', percent: 80 },
+    { type: 'chart', kind: 'line', data: [
+      { label: '一', value: 1 }, { label: '二', value: 2 }, { label: '三', value: 0 },
+      { label: '四', value: 3 }, { label: '五', value: 2 },
+    ] },
+    { type: 'table', columns: ['周', '任务', '状态'], rows: [
+      ['W45', '周报', '已生成'],
+      ['W46', '月报', '进行中'],
+      ['W47', '季报', '待办'],
+    ] },
+    { type: 'keyvalue', pairs: [{ key: '生成模型', value: 'glm-4.7' }, { key: '平均耗时', value: '38s' }] },
+    { type: 'button', label: '立即生成' },
+  ],
+});
+
+const GENUI_EXPLAINER = JSON.stringify([
+  { type: 'text', content: '**genui** 是一套移动端 JSON 界面方言：根节点没有 type，用 items 数组装组件。' },
+  { type: 'card', title: '组件名映射', items: [
+    { type: 'list', items: [
+      { title: 'stat → metric', desc: '标题 + 数值 + 环比' },
+      { title: 'card → stack', desc: '分组容器' },
+      { title: 'chart.data → categories+series', desc: 'label/value 数组' },
+    ] },
+  ] },
+  { type: 'steps', current: 1, steps: [
+    { title: '识别方言', desc: '根无 type + items 数组' },
+    { title: '映射组件', desc: '转成插件视图 v2' },
+    { title: '降级占位', desc: '画不了的显示源码' },
+  ] },
+  { type: 'image', src: 'https://example.com/diagram.png', alt: '示意图' },
+  { type: 'echart', option: {} },
+  { type: 'copy', code: 'dsh-ui vs genui：两种围栏，一套渲染' },
+]);
+
+test('the three dsh-ui fence shapes split between the card and chart layers', () => {
+  // A dsh-ui component body renders as a dsh-ui card.
+  const card = renderCard(JSON.stringify({ type: 'metric', label: 'QPS', value: 12 }));
+  assert.equal(findAll(card.tree, (n) => n.props && n.props.className === 'dsvc-stack').length, 1);
+  // A plain chart body falls through the card layer to the chart layer.
+  const chart = renderCard(CHART_JSON);
+  assert.equal(chart.tree, FALLBACK);
+  // A genui body renders as a mapped dialect card.
+  const dialect = renderCard(JSON.stringify({ type: 'stat', label: 'QPS', value: 12 }));
+  assert.equal(findAll(dialect.tree, (n) => n.props && n.props.className === 'dsvc-stack').length, 1);
+  assert.equal(findAll(dialect.tree, (n) => n.props && n.props.className === 'dsvc-metric-val')[0].children[0], '12');
+});
+
+test('renders the genui report sample across the mapped components', () => {
+  const { tree } = renderCard(GENUI_REPORT);
+  const figures = findAll(tree, (n) => n.props && n.props.className === 'dsv-cards');
+  assert.equal(figures.length, 1);
+  assert.equal(figures[0].props['data-state'], 'ok');
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsv-cards-title')[0].children[0], '周报生成器');
+
+  const values = findAll(tree, (n) => n.props && n.props.className === 'dsvc-metric-val');
+  assert.equal(values.length, 2);
+  // The string values split into number and unit like any dsh-ui metric.
+  assert.equal(values[0].children[0], '8');
+  assert.equal(values[1].children[0], '5');
+  const units = findAll(tree, (n) => n.props && n.props.className === 'dsvc-metric-unit');
+  assert.deepEqual(units.map((unit) => unit.children[0]), ['份', '个']);
+  const captions = findAll(tree, (n) => n.props && n.props.className === 'dsvc-metric-cap');
+  assert.equal(captions.length, 1);
+  assert.equal(captions[0].children[0], '+2');
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsvc-metric dsvc-tone-good').length, 1);
+
+  const bar = findAll(tree, (n) => n.props && n.props.className === 'dsvc-progress-bar')[0];
+  assert.equal(bar.props.role, 'progressbar');
+  assert.equal(bar.props['aria-valuenow'], 80);
+  assert.equal(bar.children[0].props.style.width, '80%');
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsvc-progress-lb')[0].children[0], '本周目标（10 份）');
+
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsvc-chart').length, 1);
+
+  const cells = findAll(tree, (n) => n.type === 'td');
+  assert.equal(cells.length, 9);
+  assert.equal(cells[4].children[0], '月报');
+  const headers = findAll(tree, (n) => n.type === 'th');
+  assert.equal(headers.length, 3);
+
+  const kvRows = findAll(tree, (n) => n.props && n.props.className === 'dsvc-kv-row');
+  assert.equal(kvRows.length, 2);
+  assert.equal(kvRows[0].children[0].children[0], '生成模型');
+  assert.equal(kvRows[0].children[1].children[0], 'glm-4.7');
+
+  const tags = findAll(tree, (n) => n.props && n.props.className === 'dsvc-inttag');
+  assert.equal(tags.length, 1);
+  assert.equal(tags[0].children[0], 'cardInteractive');
+});
+
+test('renders the genui explainer sample with its fallbacks', () => {
+  const { tree } = renderCard(GENUI_EXPLAINER);
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsv-cards').length, 1);
+  assert.equal(findAll(tree, (n) => n.type === 'b')[0].children[0], 'genui');
+
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsvc-group-tt')[0].children[0], '组件名映射');
+  const listRows = findAll(tree, (n) => n.props && n.props.className === 'dsvc-list-li');
+  assert.equal(listRows.length, 3);
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsvc-list-ds')[0].children[0], '标题 + 数值 + 环比');
+
+  const steps = findAll(tree, (n) => n.props && n.props.className === 'dsvc-step');
+  assert.equal(steps.length, 3);
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsvc-step-g done').length, 1);
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsvc-step-g current').length, 1);
+
+  // The external image and the echart option degrade to source code blocks.
+  const chips = findAll(tree, (n) => n.props && n.props.className === 'dsvc-code-lg');
+  assert.deepEqual(chips.map((chip) => chip.children[0]), ['json', 'json', 'text']);
+  const pres = findAll(tree, (n) => n.props && n.props.className === 'dsvc-code-pre');
+  assert.match(pres[0].children[0], /example.com\/diagram.png/);
+  assert.equal(pres[2].children[0], 'dsh-ui vs genui：两种围栏，一套渲染');
+});
+
+test('dialect tabs switch panes on click', () => {
+  const code = JSON.stringify({
+    items: [{
+      type: 'tabs',
+      tabs: [
+        { label: '概览', items: [{ type: 'text', content: '第一个' }] },
+        { label: '详情', items: [{ type: 'text', content: '第二个' }] },
+      ],
+    }],
+  });
+  const card = renderCard(code);
+  const tabClass = (n) => n.props && n.props.role === 'tab';
+  const tabs = findAll(card.tree, tabClass);
+  assert.equal(tabs.length, 2);
+  assert.equal(tabs[0].props['aria-selected'], true);
+  assert.equal(tabs[1].props['aria-selected'], false);
+  assert.equal(findAll(card.tree, (n) => n.props && n.props.className === 'dsvc-tab-pane').length, 1);
+
+  tabs[1].props.onClick();
+  const after = card.rerender();
+  const tabsAfter = findAll(after, tabClass);
+  assert.equal(tabsAfter[0].props['aria-selected'], false);
+  assert.equal(tabsAfter[1].props['aria-selected'], true);
+  assert.equal(findAll(after, (n) => n.type === 'b' || (n.props && n.props.className === 'dsvc-text')).length, 1);
+  const pane = findAll(after, (n) => n.props && n.props.className === 'dsvc-tab-pane')[0];
+  assert.ok(JSON.stringify(pane).indexOf('第二个') !== -1);
+});
+
+test('a dialect accordion opens one section and collapses on click', () => {
+  const code = JSON.stringify({
+    items: [{
+      type: 'accordion',
+      items: [
+        { title: '问题一', items: [{ type: 'text', content: '答案一' }] },
+        { title: '问题二', items: [{ type: 'text', content: '答案二' }] },
+      ],
+    }],
+  });
+  const card = renderCard(code);
+  const heads = findAll(card.tree, (n) => n.props && n.props.className === 'dsvc-acc-h');
+  assert.equal(heads.length, 2);
+  assert.equal(heads[0].props['aria-expanded'], true);
+  assert.equal(heads[1].props['aria-expanded'], false);
+  assert.equal(findAll(card.tree, (n) => n.props && n.props.className === 'dsvc-acc-b').length, 1);
+
+  heads[0].props.onClick();
+  const collapsed = card.rerender();
+  assert.equal(findAll(collapsed, (n) => n.props && n.props.className === 'dsvc-acc-b').length, 0);
+
+  const headsAfter = findAll(collapsed, (n) => n.props && n.props.className === 'dsvc-acc-h');
+  headsAfter[1].props.onClick();
+  const second = card.rerender();
+  assert.equal(findAll(second, (n) => n.props && n.props.className === 'dsvc-acc-b').length, 1);
+  assert.ok(JSON.stringify(second).indexOf('答案二') !== -1);
+});
+
+test('a ring progress and a diff block render their shapes', () => {
+  const code = JSON.stringify({
+    items: [
+      { type: 'progress', percent: 30, variant: 'ring', valueLabel: '3/10' },
+      { type: 'diff', code: '@@ -1 +1 @@\n-old\n+new' },
+    ],
+  });
+  const { tree } = renderCard(code);
+  const ring = findAll(tree, (n) => n.props && n.props.role === 'img')[0];
+  assert.match(ring.props['aria-label'], /30%/);
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsvc-progress-val')[0].children[0], '3/10');
+
+  const lines = findAll(tree, (n) => n.props && typeof n.props.className === 'string'
+    && n.props.className.indexOf('dsvc-code-line') === 0);
+  assert.equal(lines.length, 3);
+  assert.equal(lines[0].props.className, 'dsvc-code-line hunk');
+  assert.equal(lines[1].props.className, 'dsvc-code-line del');
+  assert.equal(lines[2].props.className, 'dsvc-code-line add');
+});
+
+test('inline dialect images draw, external ones degrade', () => {
+  const code = JSON.stringify({
+    items: [
+      { type: 'image', src: 'data:image/png;base64,AAAA', alt: '一张图' },
+      { type: 'image-group', items: [
+        'data:image/png;base64,BBBB',
+        { src: 'data:image/jpeg;base64,CCCC' },
+      ] },
+    ],
+  });
+  const { tree } = renderCard(code);
+  const images = findAll(tree, (n) => n.type === 'img');
+  assert.equal(images.length, 3);
+  assert.equal(images[0].props.src, 'data:image/png;base64,AAAA');
+  assert.equal(images[0].props.alt, '一张图');
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsvc-gallery-img').length, 2);
+});
+
+test('badges, tags, and avatars render their chips', () => {
+  const code = JSON.stringify({
+    items: [
+      { type: 'badge', label: '新', tone: 'success' },
+      { type: 'arrow', dir: 'down' },
+      { type: 'avatar', name: '张三', color: '#0a7' },
+    ],
+  });
+  const { tree } = renderCard(code);
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsvc-badge dsvc-badge-good')[0].children[0], '新');
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsvc-tag')[0].children[0], '↓');
+  const avatar = findAll(tree, (n) => n.props && n.props.className === 'dsvc-avatar')[0];
+  assert.equal(avatar.children[0], '张');
+  assert.equal(avatar.props.style.background, '#0a7');
+});
+
+test('a dialect carousel renders its items side by side', () => {
+  const code = JSON.stringify({
+    items: [{
+      type: 'carousel',
+      items: [
+        { type: 'card', title: '一', items: [{ type: 'text', content: 'a' }] },
+        { type: 'card', title: '二', items: [{ type: 'text', content: 'b' }] },
+      ],
+    }],
+  });
+  const { tree } = renderCard(code);
+  assert.equal(findAll(tree, (n) => n.props && n.props.className === 'dsvc-carousel-item').length, 2);
+  const groups = findAll(tree, (n) => n.props && n.props.className === 'dsvc-group-tt');
+  assert.deepEqual(groups.map((group) => group.children[0]), ['一', '二']);
+});
+
+test('a streaming dialect body shows the skeleton and settles later', () => {
+  const partial = '{"title":"周报","items":[{"type":"stat","label';
+  const streaming = renderCard(partial, { streaming: true });
+  assert.equal(findAll(streaming.tree, (n) => n.props && n.props.className === 'dsv-cards-skeleton').length, 1);
+  const settled = renderCard(partial);
+  const source = findAll(settled.tree, (n) => n.props && n.props.className === 'dsv-cards-source')[0];
+  assert.equal(source.children[0], partial);
+});
+
+test('consecutive interactive widgets aggregate into one tag', () => {
+  const code = JSON.stringify({
+    items: [
+      { type: 'input', label: '姓名' },
+      { type: 'checkbox', label: '记住' },
+      { type: 'switch' },
+      { type: 'submit', label: '提交' },
+    ],
+  });
+  const { tree } = renderCard(code);
+  const tags = findAll(tree, (n) => n.props && n.props.className === 'dsvc-inttag');
+  assert.equal(tags.length, 1);
+  assert.equal(tags[0].children[0], 'cardInteractive');
+});

@@ -33,7 +33,11 @@
  *    and the chart layer (order 0, inner). A body that parses to component
  *    objects renders as a component card here; a top-level chart object, an
  *    unidentified body, and every over-limit body fall through to the inner
- *    layers by rendering props.children. A body that names a component but
+ *    layers by rendering props.children. The same fence key also carries the
+ *    genui dialect (typeless roots, items arrays, stat/card/list/table/...),
+ *    which this layer maps onto the card node vocabulary; interactive
+ *    widgets aggregate into one interactive tag and undrawable figures show
+ *    their source. A body that names a component but
  *    cannot parse renders the raw source with a resend button; the resend
  *    click and the options/confirm answers are sent as user messages through
  *    ctx.sessions.binding(sessionId).session.prompt, the same face the shipped
@@ -116,6 +120,7 @@ window.__ModuleLoader__.load({
       cardMulti: '多选',
       cardSubmit: '提交选择',
       cardResend: '让它重发',
+      cardInteractive: '可交互内容',
       mermaidOffline: '图表渲染需要联网，当前显示源码',
       mermaidPreview: '预览',
       mermaidFullscreen: '全屏',
@@ -139,6 +144,7 @@ window.__ModuleLoader__.load({
       cardMulti: 'Multi-select',
       cardSubmit: 'Submit choices',
       cardResend: 'Ask it to resend',
+      cardInteractive: 'Interactive content',
       mermaidOffline: 'Rendering this diagram requires a network connection; the source is shown',
       mermaidPreview: 'Preview',
       mermaidFullscreen: 'Fullscreen',
@@ -342,6 +348,110 @@ window.__ModuleLoader__.load({
       'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}',
       '.dsvc-skip-broken{border-left:2px solid var(--dsw-alias-state-warn-primary)}',
       '.dsvc-skip-name{font-family:ui-monospace,Consolas,monospace;font-size:11px;border:1px dashed var(--dsw-alias-border-l2);border-radius:5px;padding:1px 6px}',
+      // genui dialect: mapped components reuse the card frame and token palette.
+      '.dsvc-group{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);',
+      'border-radius:var(--dsw-radius-md,8px);padding:12px;display:flex;flex-direction:column;gap:12px;min-width:0}',
+      '.dsvc-group-tt{font-size:13px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary);',
+      'overflow-wrap:anywhere}',
+      '.dsvc-list{display:flex;flex-direction:column;min-width:0}',
+      '.dsvc-list-li{display:flex;align-items:flex-start;gap:10px;padding:8px 2px;border-bottom:1px solid var(--dsw-alias-border-l2)}',
+      '.dsvc-list .dsvc-list-li:last-child{border-bottom:none}',
+      '.dsvc-list-ic{flex:none;width:18px;text-align:center;color:var(--dsw-alias-label-caption)}',
+      '.dsvc-list-bd{flex:1;min-width:0}',
+      '.dsvc-list-tt{font-size:14px;line-height:20px;font-weight:500;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}',
+      '.dsvc-list-ds{font-size:12px;line-height:18px;color:var(--dsw-alias-label-caption);margin-top:1px;overflow-wrap:anywhere}',
+      '.dsvc-list-tr{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
+      'font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}',
+      '.dsvc-kv{display:flex;flex-direction:column;min-width:0}',
+      '.dsvc-kv-row{display:flex;gap:12px;padding:6px 0;border-bottom:1px solid var(--dsw-alias-border-l2);font-size:13px;line-height:20px}',
+      '.dsvc-kv .dsvc-kv-row:last-child{border-bottom:none}',
+      '.dsvc-kv-k{flex:none;max-width:45%;color:var(--dsw-alias-label-caption);overflow-wrap:anywhere}',
+      '.dsvc-kv-v{flex:1;min-width:0;color:var(--dsw-alias-label-primary);font-weight:500;overflow-wrap:anywhere}',
+      '.dsvc-table{width:100%;border-collapse:collapse;font-size:12.5px;line-height:19px}',
+      '.dsvc-table th{text-align:left;padding:7px 10px;color:var(--dsw-alias-label-secondary);font-weight:600;',
+      'background:var(--dsw-alias-bg-layer-2);border-bottom:1px solid var(--dsw-alias-border-l2);white-space:nowrap;',
+      'overflow:hidden;text-overflow:ellipsis;max-width:160px}',
+      '.dsvc-table td{padding:7px 10px;color:var(--dsw-alias-label-primary);border-bottom:1px solid var(--dsw-alias-border-l2);',
+      'overflow-wrap:anywhere;vertical-align:top}',
+      '.dsvc-table tr:last-child td{border-bottom:none}',
+      '.dsvc-tl{display:flex;flex-direction:column}',
+      '.dsvc-tl-ti{display:flex;gap:12px}',
+      '.dsvc-tl-rail{display:flex;flex-direction:column;align-items:center}',
+      '.dsvc-tl-dot{flex:none;width:9px;height:9px;border-radius:50%;border:2px solid var(--dsw-alias-brand-primary);',
+      'background:var(--dsw-alias-bg-layer-1,#fff);margin-top:5px}',
+      '.dsvc-tl-ln{width:2px;flex:1;background:var(--dsw-alias-border-l1);min-height:14px;margin:2px 0}',
+      '.dsvc-tl-bd{flex:1;padding-bottom:12px;min-width:0}',
+      '.dsvc-tl .dsvc-tl-ti:last-child .dsvc-tl-bd{padding-bottom:2px}',
+      '.dsvc-tl-tm{font-size:11px;line-height:16px;color:var(--dsw-alias-label-caption);font-variant-numeric:tabular-nums}',
+      '.dsvc-tl-tt{font-size:14px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary);margin-top:1px}',
+      '.dsvc-tl-ds{font-size:12px;line-height:18px;color:var(--dsw-alias-label-caption);margin-top:1px;overflow-wrap:anywhere}',
+      '.dsvc-progress{display:flex;flex-direction:column;gap:6px;min-width:0}',
+      '.dsvc-progress-ring{flex-direction:row;align-items:center;gap:16px}',
+      '.dsvc-progress-hd{display:flex;justify-content:space-between;gap:12px;font-size:12px;line-height:18px}',
+      '.dsvc-progress-lb{color:var(--dsw-alias-label-secondary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dsvc-progress-val{color:var(--dsw-alias-label-primary);font-weight:600;font-variant-numeric:tabular-nums}',
+      '.dsvc-progress-bar{position:relative;height:8px;border-radius:4px;background:var(--dsw-alias-bg-layer-2);',
+      'border:1px solid var(--dsw-alias-border-l1);overflow:hidden}',
+      '.dsvc-progress-bar i{display:block;height:100%;background:var(--dsw-alias-brand-primary);border-radius:inherit}',
+      '.dsvc-code{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);',
+      'border-radius:var(--dsw-radius-md,8px);overflow:hidden;min-width:0}',
+      '.dsvc-code-hd{display:flex;align-items:center;padding:6px 12px;border-bottom:1px solid var(--dsw-alias-border-l2)}',
+      '.dsvc-code-lg{color:var(--dsw-alias-label-caption);font-size:11px;letter-spacing:.02em;',
+      'font-family:ui-monospace,Consolas,monospace}',
+      '.dsvc-code-pre{margin:0;padding:10px 12px;max-height:260px;overflow:auto;font-family:ui-monospace,Consolas,monospace;',
+      'font-size:12px;line-height:1.55;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;word-break:break-all}',
+      '.dsvc-code-line{display:block}',
+      '.dsvc-code-line.add{color:var(--dsw-alias-state-success-primary)}',
+      '.dsvc-code-line.del{color:var(--dsw-alias-state-error-primary)}',
+      '.dsvc-code-line.hunk{color:var(--dsw-alias-label-caption)}',
+      '.dsvc-badge{display:inline-flex;align-self:flex-start;font-size:11px;line-height:16px;border-radius:99px;padding:2px 10px;',
+      'color:var(--dsw-alias-brand-primary);background:color-mix(in oklab,var(--dsw-alias-brand-primary) 12%,transparent);',
+      'border:1px solid color-mix(in oklab,var(--dsw-alias-brand-primary) 40%,transparent)}',
+      '.dsvc-badge.dsvc-badge-good{color:var(--dsw-alias-state-success-primary);',
+      'background:color-mix(in oklab,var(--dsw-alias-state-success-primary) 10%,transparent);',
+      'border-color:color-mix(in oklab,var(--dsw-alias-state-success-primary) 40%,transparent)}',
+      '.dsvc-badge.dsvc-badge-warn{color:var(--dsw-alias-state-warn-primary);',
+      'background:color-mix(in oklab,var(--dsw-alias-state-warn-primary) 10%,transparent);',
+      'border-color:color-mix(in oklab,var(--dsw-alias-state-warn-primary) 40%,transparent)}',
+      '.dsvc-badge.dsvc-badge-bad{color:var(--dsw-alias-state-error-primary);',
+      'background:color-mix(in oklab,var(--dsw-alias-state-error-primary) 10%,transparent);',
+      'border-color:color-mix(in oklab,var(--dsw-alias-state-error-primary) 40%,transparent)}',
+      '.dsvc-tag{display:inline-flex;align-self:flex-start;font-size:12px;line-height:18px;border-radius:6px;padding:2px 10px;',
+      'color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1)}',
+      '.dsvc-avatar{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;flex:none;',
+      'color:var(--dsw-alias-label-primary-inverted);font-size:13px;font-weight:600}',
+      '.dsvc-tabs{display:flex;flex-direction:column;gap:10px;min-width:0}',
+      '.dsvc-tabbar{display:flex;gap:6px;overflow-x:auto;border-bottom:1px solid var(--dsw-alias-border-l2);padding-bottom:6px}',
+      '.dsvc-tab{border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);',
+      'border-radius:var(--dsw-radius-md,8px);padding:5px 12px;font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}',
+      '.dsvc-tab:hover{color:var(--dsw-alias-label-primary)}',
+      '.dsvc-tab.on{color:var(--dsw-alias-brand-primary);background:color-mix(in oklab,var(--dsw-alias-brand-primary) 10%,transparent);',
+      'border-color:color-mix(in oklab,var(--dsw-alias-brand-primary) 35%,transparent)}',
+      '.dsvc-tab:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+      '.dsvc-tab-pane{display:flex;flex-direction:column;gap:12px;min-width:0}',
+      '.dsvc-acc{display:flex;flex-direction:column;border:1px solid var(--dsw-alias-border-l1);',
+      'border-radius:var(--dsw-radius-md,8px);overflow:hidden}',
+      '.dsvc-acc-item{border-bottom:1px solid var(--dsw-alias-border-l1)}',
+      '.dsvc-acc-item:last-child{border-bottom:none}',
+      '.dsvc-acc-h{display:flex;width:100%;align-items:center;gap:8px;text-align:left;background:var(--dsw-alias-bg-layer-2);',
+      'border:none;padding:10px 12px;font:inherit;font-size:13px;color:var(--dsw-alias-label-primary);cursor:pointer}',
+      '.dsvc-acc-h:hover{color:var(--dsw-alias-brand-primary)}',
+      '.dsvc-acc-h:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px}',
+      '.dsvc-acc-ar{margin-left:auto;color:var(--dsw-alias-label-caption)}',
+      '.dsvc-acc-item.open .dsvc-acc-ar{transform:rotate(90deg)}',
+      '.dsvc-acc-b{padding:10px 12px;display:flex;flex-direction:column;gap:12px;min-width:0}',
+      '.dsvc-carousel{display:flex;gap:10px;overflow-x:auto;padding-bottom:4px;scroll-snap-type:x proximity}',
+      '.dsvc-carousel-item{flex:0 0 min(260px,80%);min-width:0;scroll-snap-align:start}',
+      '.dsvc-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}',
+      '.dsvc-gallery-img{display:block;width:100%;height:auto;border-radius:var(--dsw-radius-md,8px);',
+      'border:1px solid var(--dsw-alias-border-l1)}',
+      '.dsvc-image{display:block;max-width:100%;height:auto;border-radius:var(--dsw-radius-md,8px);',
+      'border:1px solid var(--dsw-alias-border-l1)}',
+      '.dsvc-inttag{display:inline-flex;align-self:flex-start;align-items:center;gap:8px;padding:6px 12px;',
+      'border-radius:var(--dsw-radius-md,8px);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);',
+      'background:var(--dsw-alias-bg-layer-2);border:1px dashed var(--dsw-alias-border-l2)}',
+      '.dsvc-divider{border:none;border-top:1px solid var(--dsw-alias-border-l1);height:0;margin:2px 0}',
+      '.dsvc-spacer{flex:none}',
       // dsh-mermaid fence: card frame, degrade view, skeleton, fullscreen stage.
       // The stage sits at 1050: above page content, below the 1100 modal layer.
       '.dsm-card{display:flex;flex-direction:column;margin:6px 0;border:.5px solid var(--dsw-alias-border-l1);',
@@ -1263,6 +1373,371 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** A dialect card: a titled inset group of child nodes. */
+    function CardGroup(props) {
+      const node = props.node;
+      const shared = cardNodeProps(props);
+      return h(
+        'div',
+        { className: 'dsvc-group' },
+        node.title === null ? null : h('div', { className: 'dsvc-group-tt' }, node.title),
+        node.children.map(function (child, index) {
+          return h(CardNode, Object.assign({ key: 'g' + index, node: child }, shared));
+        }),
+      );
+    }
+
+    /** The list glyph for one icon word, defaulting to a plain bullet. */
+    function listIconGlyph(name) {
+      const glyphs = { check: '✓', warn: '⚠', info: 'ℹ', file: '▤', folder: '◫', code: '⌨', chart: '▚' };
+      return Object.prototype.hasOwnProperty.call(glyphs, name) ? glyphs[name] : '•';
+    }
+
+    /** A dialect list: title rows with icon, description, and trailing text. */
+    function CardList(props) {
+      const node = props.node;
+      return h(
+        'div',
+        { className: 'dsvc-list' },
+        node.items.map(function (item, index) {
+          return h(
+            'div',
+            { key: 'li' + index, className: 'dsvc-list-li' },
+            item.icon === null ? null : h('span', { className: 'dsvc-list-ic', 'aria-hidden': true }, listIconGlyph(item.icon)),
+            h(
+              'div',
+              { className: 'dsvc-list-bd' },
+              h('div', { className: 'dsvc-list-tt' }, item.title),
+              item.desc === null ? null : h('div', { className: 'dsvc-list-ds' }, item.desc),
+            ),
+            item.trailing === null ? null : h('span', { className: 'dsvc-list-tr' }, item.trailing),
+          );
+        }),
+      );
+    }
+
+    /** A dialect keyvalue: one key/value row per pair. */
+    function CardKeyValue(props) {
+      const node = props.node;
+      return h(
+        'div',
+        { className: 'dsvc-kv' },
+        node.pairs.map(function (pair, index) {
+          return h(
+            'div',
+            { key: 'p' + index, className: 'dsvc-kv-row' },
+            h('span', { className: 'dsvc-kv-k' }, pair.k),
+            h('span', { className: 'dsvc-kv-v' }, pair.v),
+          );
+        }),
+      );
+    }
+
+    /** A dialect table: a header row plus one row per entry. */
+    function CardTable(props) {
+      const node = props.node;
+      return h(
+        'table',
+        { className: 'dsvc-table' },
+        h(
+          'thead',
+          null,
+          h(
+            'tr',
+            null,
+            node.columns.map(function (column, index) {
+              return h('th', { key: 'h' + index }, column);
+            }),
+          ),
+        ),
+        h(
+          'tbody',
+          null,
+          node.rows.map(function (row, rowIndex) {
+            return h(
+              'tr',
+              { key: 'r' + rowIndex },
+              row.map(function (cell, cellIndex) {
+                return h('td', { key: 'c' + cellIndex }, cell);
+              }),
+            );
+          }),
+        ),
+      );
+    }
+
+    /** A dialect timeline: a dotted rail with time, title, and description. */
+    function CardTimeline(props) {
+      const node = props.node;
+      return h(
+        'div',
+        { className: 'dsvc-tl' },
+        node.items.map(function (item, index) {
+          const last = index === node.items.length - 1;
+          return h(
+            'div',
+            { key: 't' + index, className: 'dsvc-tl-ti' },
+            h(
+              'div',
+              { className: 'dsvc-tl-rail' },
+              h('span', { className: 'dsvc-tl-dot', 'aria-hidden': true }),
+              last ? null : h('div', { className: 'dsvc-tl-ln' }),
+            ),
+            h(
+              'div',
+              { className: 'dsvc-tl-bd' },
+              item.time === null ? null : h('div', { className: 'dsvc-tl-tm' }, item.time),
+              h('div', { className: 'dsvc-tl-tt' }, item.title),
+              item.desc === null ? null : h('div', { className: 'dsvc-tl-ds' }, item.desc),
+            ),
+          );
+        }),
+      );
+    }
+
+    /** The spoken progress line for one progress node. */
+    function progressAria(node) {
+      return (node.label === null ? '' : node.label + ' ') + Math.round(node.percent) + '%';
+    }
+
+    /** A dialect progress: a track or a ring, with label and value text. */
+    function CardProgress(props) {
+      const node = props.node;
+      const right = node.valueLabel !== null ? node.valueLabel : Math.round(node.percent) + '%';
+      if (node.shape === 'ring') {
+        const radius = 22;
+        const circumference = 2 * Math.PI * radius;
+        return h(
+          'div',
+          { className: 'dsvc-progress dsvc-progress-ring' },
+          h(
+            'svg',
+            { viewBox: '0 0 56 56', width: 56, height: 56, role: 'img', 'aria-label': progressAria(node) },
+            h('circle', {
+              cx: 28, cy: 28, r: radius, fill: 'none',
+              stroke: 'var(--dsw-alias-border-l1)', 'stroke-width': 6,
+            }),
+            h('circle', {
+              cx: 28, cy: 28, r: radius, fill: 'none',
+              stroke: 'var(--dsw-alias-brand-primary)', 'stroke-width': 6,
+              'stroke-linecap': 'round',
+              'stroke-dasharray': (node.percent / 100 * circumference) + ' ' + circumference,
+              transform: 'rotate(-90 28 28)',
+            }),
+          ),
+          h(
+            'div',
+            { className: 'dsvc-progress-hd' },
+            node.label === null ? null : h('span', { className: 'dsvc-progress-lb' }, node.label),
+            h('span', { className: 'dsvc-progress-val' }, right),
+          ),
+        );
+      }
+      return h(
+        'div',
+        { className: 'dsvc-progress' },
+        h(
+          'div',
+          { className: 'dsvc-progress-hd' },
+          node.label === null ? null : h('span', { className: 'dsvc-progress-lb' }, node.label),
+          h('span', { className: 'dsvc-progress-val' }, right),
+        ),
+        h(
+          'div',
+          {
+            className: 'dsvc-progress-bar',
+            role: 'progressbar',
+            'aria-valuenow': Math.round(node.percent),
+            'aria-valuemin': 0,
+            'aria-valuemax': 100,
+            'aria-label': progressAria(node),
+          },
+          h('i', { style: { width: node.percent + '%' } }),
+        ),
+      );
+    }
+
+    /** The tone class of one diff source line, or an empty string. */
+    function diffLineClass(line) {
+      if (line.indexOf('+') === 0) return 'add';
+      if (line.indexOf('-') === 0) return 'del';
+      if (line.indexOf('@@') === 0) return 'hunk';
+      return '';
+    }
+
+    /** A dialect code block: a language chip above the source. */
+    function CardCodeBlock(props) {
+      const node = props.node;
+      const children = node.diff
+        ? node.code.split('\n').map(function (line, index) {
+          return h('div', { key: 'l' + index, className: 'dsvc-code-line ' + diffLineClass(line) },
+            line === '' ? '\u00a0' : line);
+        })
+        : [node.code];
+      return h(
+        'div',
+        { className: 'dsvc-code' },
+        h(
+          'div',
+          { className: 'dsvc-code-hd' },
+          h('span', { className: 'dsvc-code-lg' }, node.lang),
+        ),
+        h.apply(null, ['pre', { className: 'dsvc-code-pre' }].concat(children)),
+      );
+    }
+
+    /** A dialect badge: a small tone pill. */
+    function CardBadge(props) {
+      const node = props.node;
+      return h('span', { className: 'dsvc-badge' + (node.tone === null ? '' : ' dsvc-badge-' + node.tone) }, node.text);
+    }
+
+    /** A dialect tag: a neutral chip for arrows and icons. */
+    function CardTag(props) {
+      const node = props.node;
+      return h('span', { className: 'dsvc-tag' }, node.text);
+    }
+
+    /** A dialect avatar: a circle with the initial of the name. */
+    function CardAvatar(props) {
+      const node = props.node;
+      const letters = Array.from(node.name);
+      const letter = letters.length > 0 ? letters[0] : '·';
+      const style = { background: node.color === null ? 'var(--dsw-alias-brand-primary)' : node.color };
+      return h('span', { className: 'dsvc-avatar', style: style, 'aria-label': node.name }, letter);
+    }
+
+    /** Dialect tabs: one active pane behind a tab bar. */
+    function CardTabs(props) {
+      const node = props.node;
+      const active = React.useState(0);
+      const index = active[0];
+      const setIndex = active[1];
+      const shared = cardNodeProps(props);
+      return h(
+        'div',
+        { className: 'dsvc-tabs' },
+        h(
+          'div',
+          { className: 'dsvc-tabbar', role: 'tablist' },
+          node.tabs.map(function (tab, tabIndex) {
+            return h(
+              'button',
+              {
+                key: 'b' + tabIndex,
+                type: 'button',
+                role: 'tab',
+                className: 'dsvc-tab' + (tabIndex === index ? ' on' : ''),
+                'aria-selected': tabIndex === index,
+                onClick: function () { setIndex(tabIndex); },
+              },
+              tab.label,
+            );
+          }),
+        ),
+        node.tabs.map(function (tab, tabIndex) {
+          if (tabIndex !== index) return null;
+          return h(
+            'div',
+            { key: 'p' + tabIndex, className: 'dsvc-tab-pane', role: 'tabpanel' },
+            tab.children.map(function (child, childIndex) {
+              return h(CardNode, Object.assign({ key: 'c' + childIndex, node: child }, shared));
+            }),
+          );
+        }),
+      );
+    }
+
+    /** A dialect accordion: sections that expand one at a time, first open. */
+    function CardAccordion(props) {
+      const node = props.node;
+      const opened = React.useState(0);
+      const openIndex = opened[0];
+      const setOpenIndex = opened[1];
+      const shared = cardNodeProps(props);
+      return h(
+        'div',
+        { className: 'dsvc-acc' },
+        node.items.map(function (item, index) {
+          const isOpen = index === openIndex;
+          return h(
+            'div',
+            { key: 'a' + index, className: 'dsvc-acc-item' + (isOpen ? ' open' : '') },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsvc-acc-h',
+                'aria-expanded': isOpen,
+                onClick: function () { setOpenIndex(isOpen ? -1 : index); },
+              },
+              item.title,
+              h('span', { className: 'dsvc-acc-ar', 'aria-hidden': true }, '▸'),
+            ),
+            isOpen ? h(
+              'div',
+              { className: 'dsvc-acc-b' },
+              item.children.map(function (child, childIndex) {
+                return h(CardNode, Object.assign({ key: 'c' + childIndex, node: child }, shared));
+              }),
+            ) : null,
+          );
+        }),
+      );
+    }
+
+    /** A dialect carousel: a horizontally scrolling strip of child cards. */
+    function CardCarousel(props) {
+      const node = props.node;
+      const shared = cardNodeProps(props);
+      return h(
+        'div',
+        { className: 'dsvc-carousel' },
+        node.items.map(function (child, index) {
+          return h(
+            'div',
+            { key: 'ci' + index, className: 'dsvc-carousel-item' },
+            h(CardNode, Object.assign({ node: child }, shared)),
+          );
+        }),
+      );
+    }
+
+    /** A dialect gallery of inline data: URI images. */
+    function CardGallery(props) {
+      const node = props.node;
+      return h(
+        'div',
+        { className: 'dsvc-gallery' },
+        node.items.map(function (src, index) {
+          return h('img', { key: 'g' + index, src: src, alt: '', className: 'dsvc-gallery-img' });
+        }),
+      );
+    }
+
+    /** One inline data: URI image. */
+    function CardImage(props) {
+      const node = props.node;
+      return h('img', { src: node.src, alt: node.alt, className: 'dsvc-image' });
+    }
+
+    /** The aggregated tag standing in for the dialect's interactive widgets. */
+    function CardInteractive(props) {
+      const t = props.t;
+      return h('div', { className: 'dsvc-inttag', role: 'note' }, t('cardInteractive'));
+    }
+
+    /** A dialect divider: one hairline rule. */
+    function CardDivider() {
+      return h('div', { className: 'dsvc-divider', role: 'separator' });
+    }
+
+    /** A dialect spacer: a fixed-height gap. */
+    function CardSpacer(props) {
+      const node = props.node;
+      return h('div', { className: 'dsvc-spacer', style: { height: node.h + 'px' }, 'aria-hidden': true });
+    }
+
     /** One skipped or damaged child: a gray row naming the component. */
     function CardSkip(props) {
       const node = props.node;
@@ -1279,7 +1754,12 @@ window.__ModuleLoader__.load({
       );
     }
 
-    const CARD_MIN_WIDTHS = { metric: '96px', chart: '260px', compare: '280px', options: '220px', confirm: '220px' };
+    const CARD_MIN_WIDTHS = {
+      metric: '96px', chart: '260px', compare: '280px', options: '220px', confirm: '220px',
+      table: '280px', timeline: '220px', list: '240px', kv: '220px', progress: '220px',
+      codeBlock: '260px', tabs: '280px', accordion: '240px', carousel: '280px', gallery: '260px',
+      image: '200px', group: '240px',
+    };
 
     function cardNodeProps(props) {
       const copy = {};
@@ -1330,6 +1810,42 @@ window.__ModuleLoader__.load({
           return h(CardOptions, props);
         case 'confirm':
           return h(CardConfirm, props);
+        case 'group':
+          return h(CardGroup, props);
+        case 'list':
+          return h(CardList, props);
+        case 'kv':
+          return h(CardKeyValue, props);
+        case 'table':
+          return h(CardTable, props);
+        case 'timeline':
+          return h(CardTimeline, props);
+        case 'progress':
+          return h(CardProgress, props);
+        case 'codeBlock':
+          return h(CardCodeBlock, props);
+        case 'badge':
+          return h(CardBadge, props);
+        case 'tag':
+          return h(CardTag, props);
+        case 'avatar':
+          return h(CardAvatar, props);
+        case 'tabs':
+          return h(CardTabs, props);
+        case 'accordion':
+          return h(CardAccordion, props);
+        case 'carousel':
+          return h(CardCarousel, props);
+        case 'gallery':
+          return h(CardGallery, props);
+        case 'image':
+          return h(CardImage, props);
+        case 'interactiveTag':
+          return h(CardInteractive, props);
+        case 'divider':
+          return h(CardDivider, props);
+        case 'spacer':
+          return h(CardSpacer, props);
         default:
           return h(CardSkip, props);
       }

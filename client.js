@@ -33,7 +33,11 @@
  *    and the chart layer (order 0, inner). A body that parses to component
  *    objects renders as a component card here; a top-level chart object, an
  *    unidentified body, and every over-limit body fall through to the inner
- *    layers by rendering props.children. A body that names a component but
+ *    layers by rendering props.children. The same fence key also carries the
+ *    genui dialect (typeless roots, items arrays, stat/card/list/table/...),
+ *    which this layer maps onto the card node vocabulary; interactive
+ *    widgets aggregate into one interactive tag and undrawable figures show
+ *    their source. A body that names a component but
  *    cannot parse renders the raw source with a resend button; the resend
  *    click and the options/confirm answers are sent as user messages through
  *    ctx.sessions.binding(sessionId).session.prompt, the same face the shipped
@@ -1135,6 +1139,19 @@ window.__ModuleLoader__.load({
      * into a stack. Damaged fields degrade to gray skip rows inside the card; a
      * body that cannot parse at all renders as the raw source with a resend
      * button in the client.
+     *
+     * The same fence key also carries the genui dialect (@changfenhuang/
+     * dsh-genui): a typeless root with an items array, a root naming a
+     * genui-only component, a shared component name in the dialect's field shape
+     * (text/callout content, row items, steps, chart data), or an array holding a
+     * genui-only entry. The three shapes route by content: a dsh-ui card, a
+     * genuine chart object (categories, no data field), and a dialect body never
+     * claim one another. Dialect components map onto the dsh-ui node vocabulary
+     * where one exists (stat to metric, card to a titled group, chart data to an
+     * embedded chart) and onto dedicated node types otherwise (list, kv, table,
+     * timeline, progress, codeBlock, badge, tag, avatar, tabs, accordion,
+     * carousel, gallery, image); interactive widgets aggregate into one
+     * interactive tag and undrawable figures fall back to their source.
      */
     
     
@@ -1151,6 +1168,44 @@ window.__ModuleLoader__.load({
     
     /** Matches a fence that names a component object, whatever else is wrong with it. */
     const CARD_MARKER = /"type"\s*:\s*"(?:stack|row|text|metric|steps|callout|compare|options|confirm)"/;
+    
+    /** Component words that only the genui dialect uses (shared names route by shape). */
+    const GENUI_ONLY = new Set([
+      'stat', 'badge', 'progress', 'list', 'table', 'keyvalue', 'avatar', 'image', 'json',
+      'code', 'icon', 'blocks', 'plot', 'echart', 'button', 'input', 'select', 'checkbox',
+      'radio', 'switch', 'slider', 'textarea', 'submit', 'quiz', 'hero', 'card', 'col',
+      'grid', 'carousel', 'timeline', 'image-group', 'copy', 'link', 'breadcrumb', 'divider',
+      'spacer', 'arrow', 'tabs', 'accordion', 'diff', 'mermaid', 'diagram', 'svg', 'scene3d',
+      'file-tree', 'map', 'audio', 'video',
+    ]);
+    
+    /** Matches a fence that names a genui-only component, whatever else is wrong with it. */
+    const GENUI_TYPE_MARKER = new RegExp('"type"\\s*:\\s*"(?:' + Array.from(GENUI_ONLY).join('|') + ')"');
+    
+    /** A fence naming a chart with a data field: the dialect's chart shape, not a plain chart. */
+    const CHART_TYPE_MARKER = /"type"\s*:\s*"chart"/;
+    const GENUI_DATA_MARKER = /"data"\s*:/;
+    const GENUI_ITEMS_MARKER = /"items"\s*:/;
+    
+    /** Interactive widgets that aggregate into one interactive tag. */
+    const GENUI_INTERACTIVE = new Set([
+      'button', 'input', 'select', 'checkbox', 'radio', 'switch', 'slider', 'textarea', 'submit', 'quiz',
+    ]);
+    
+    /** Figure components the desktop build cannot draw; they try the chart mapping first. */
+    const GENUI_FIGURE = new Set([
+      'echart', 'plot', 'svg', 'diagram', 'blocks', 'mermaid', 'scene3d', 'file-tree', 'map', 'audio', 'video',
+    ]);
+    
+    /** Badge tone words of the dialect mapped onto the display tones. */
+    const GENUI_BADGE_TONES = new Map([
+      ['success', 'good'],
+      ['warn', 'warn'],
+      ['danger', 'bad'],
+    ]);
+    
+    /** Avatar colors must be plain hex; anything else falls back to the theme color. */
+    const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
     
     /** Model-facing tone words mapped onto the five display tones. */
     const TONES = new Map([
@@ -1189,12 +1244,19 @@ window.__ModuleLoader__.load({
     ]);
     
     /**
-     * Whether a fence body names a component object at all.
+     * Whether a fence body names a card this layer might claim: a dsh-ui
+     * component, a genui-only component, a body with an items field, or a chart
+     * in the dialect's data shape. The exact routing happens after the parse;
+     * this gate only decides whether parsing is worth the attempt.
      * @param {string} code the fence body
-     * @returns {boolean} true when the body names a component type
+     * @returns {boolean} true when the body names a claimable shape
      */
     function looksLikeCard(code) {
-      return typeof code === 'string' && CARD_MARKER.test(code);
+      if (typeof code !== 'string') return false;
+      if (CARD_MARKER.test(code) || GENUI_TYPE_MARKER.test(code) || GENUI_ITEMS_MARKER.test(code)) {
+        return true;
+      }
+      return CHART_TYPE_MARKER.test(code) && GENUI_DATA_MARKER.test(code);
     }
     
     function toneOf(raw) {
@@ -1286,6 +1348,11 @@ window.__ModuleLoader__.load({
         }
       }
       if (json === null || typeof json !== 'object') return { status: 'pass' };
+      if (isGenuiJson(json)) {
+        const node = genuiToView(json);
+        if (node === null) return { status: 'pass' };
+        return { status: 'ok', node, notes: collectNotes(node.children) };
+      }
       if (Array.isArray(json)) {
         const children = json.map((item) => itemNode(item));
         if (children.length === 0) return { status: 'pass' };
@@ -1308,8 +1375,14 @@ window.__ModuleLoader__.load({
           if (!node || typeof node !== 'object') continue;
           if (node.type === 'chart') {
             for (const note of node.notes) notes.push(note);
-          } else if (node.type === 'stack' || node.type === 'row') {
+          } else if (node.type === 'stack' || node.type === 'row' || node.type === 'group') {
             walk(node.children);
+          } else if (node.type === 'tabs') {
+            for (const tab of node.tabs) walk(tab.children);
+          } else if (node.type === 'accordion') {
+            for (const item of node.items) walk(item.children);
+          } else if (node.type === 'carousel') {
+            walk(node.items);
           }
         }
       };
@@ -1643,6 +1716,486 @@ window.__ModuleLoader__.load({
       if (lines.length === 0) return null;
       return '[dsh-ui reply] ' + oneLine(parts.title || '') + '\n' + lines.join('\n');
     }
+    
+    /* ------------------------------------------------------------------ *
+     * genui dialect mapping
+     * ------------------------------------------------------------------ */
+    
+    /**
+     * Whether a parsed fence body is the genui dialect: an array holding a
+     * genui-only entry, a typeless root with an items array, a root naming a
+     * genui-only component, or a shared component name in the dialect's field
+     * shape.
+     * @param {unknown} json the parsed fence body
+     * @returns {boolean} true when the body is dialect input
+     */
+    function isGenuiJson(json) {
+      if (Array.isArray(json)) {
+        return json.some((entry) => entry !== null && typeof entry === 'object' && GENUI_ONLY.has(entry.type));
+      }
+      if (json === null || typeof json !== 'object' || Array.isArray(json)) return false;
+      const type = json.type;
+      if (type === null || type === undefined) return Array.isArray(json.items);
+      if (typeof type !== 'string') return false;
+      if (GENUI_ONLY.has(type)) return true;
+      if ((type === 'text' || type === 'callout') && typeof json.content === 'string'
+        && (json.text === null || json.text === undefined)) return true;
+      if (type === 'row' && Array.isArray(json.items)
+        && (json.children === null || json.children === undefined)) return true;
+      if (type === 'steps' && Array.isArray(json.steps)
+        && (json.items === null || json.items === undefined)) return true;
+      if (type === 'chart' && Array.isArray(json.data)
+        && (json.categories === null || json.categories === undefined)) return true;
+      return false;
+    }
+    
+    /** The children of a dialect container; damage degrades to empty. */
+    function genuiChildren(items) {
+      if (!Array.isArray(items)) return [];
+      const children = [];
+      for (const item of items) {
+        const node = genuiNode(item);
+        if (node !== null) children.push(node);
+      }
+      return children;
+    }
+    
+    /** One inline data: URI image src, or null when the src is not an inline image. */
+    function inlineImageSrc(value) {
+      return typeof value === 'string' && value.slice(0, 11) === 'data:image/' ? value : null;
+    }
+    
+    /**
+     * The source fallback for a component the desktop build cannot draw: the
+     * component's own code field when it has one, the whole node as JSON
+     * otherwise.
+     * @param {object} raw the dialect component object
+     * @param {string} type the component word, for the language chip
+     * @returns {object} a codeBlock node
+     */
+    function genuiSourceNode(raw, type) {
+      if (typeof raw.code === 'string' && raw.code !== '') {
+        const lang = typeof raw.lang === 'string' && raw.lang !== '' ? clip(raw.lang, 12) : type;
+        return { type: 'codeBlock', lang, code: raw.code };
+      }
+      return { type: 'codeBlock', lang: 'json', code: JSON.stringify(raw, null, 2) };
+    }
+    
+    /**
+     * The chart mapping shared by the dialect's chart and figure components:
+     * data entries become one single series, an explicit series array wins, and
+     * missing categories fall back to the series index. Returns null when the
+     * component holds no chart data at all, and a broken row when the shape is
+     * present but does not hold.
+     * @param {object} raw the dialect component object
+     * @returns {object|null} the chart node, or null
+     */
+    function genuiChartNode(raw) {
+      const categories = [];
+      const values = [];
+      if (Array.isArray(raw.data)) {
+        for (const entry of raw.data) {
+          if (entry !== null && typeof entry === 'object') {
+            categories.push(String(entry.label === null || entry.label === undefined
+              ? (entry.name === null || entry.name === undefined ? '' : entry.name) : entry.label));
+            values.push(entry.value);
+          } else {
+            categories.push('');
+            values.push(entry);
+          }
+        }
+      }
+      let series = null;
+      if (Array.isArray(raw.series) && raw.series.length > 0) {
+        series = [];
+        for (const item of raw.series) {
+          const source = item !== null && typeof item === 'object' && !Array.isArray(item) ? item : {};
+          const data = Array.isArray(source.data) ? source.data
+            : (Array.isArray(source.values) ? source.values : []);
+          const name = source.name === null || source.name === undefined
+            ? (source.label === null || source.label === undefined ? null : clip(String(source.label), 40))
+            : clip(String(source.name), 40);
+          series.push({
+            name,
+            values: data.map((entry) => (entry !== null && typeof entry === 'object' ? entry.value : entry)),
+          });
+        }
+        if (categories.length === 0 && series.length > 0) {
+          for (let index = 0; index < series[0].values.length; index += 1) {
+            categories.push(String(index + 1));
+          }
+        }
+      } else if (values.length > 0 || Array.isArray(raw.data)) {
+        series = [{ name: null, values }];
+      }
+      if (series === null) return null;
+      return chartNode({
+        kind: raw.kind === 'bars' ? 'bar' : raw.kind,
+        categories,
+        series,
+        unit: raw.unit,
+      });
+    }
+    
+    /** One display text for a table cell: objects give their text/value/label. */
+    function tableCellText(cell) {
+      if (cell === null || cell === undefined) return '';
+      if (typeof cell === 'object') {
+        return String(cell.text === null || cell.text === undefined
+          ? (cell.value === null || cell.value === undefined
+            ? (cell.label === null || cell.label === undefined ? '' : cell.label)
+            : cell.value) : cell.text);
+      }
+      return String(cell);
+    }
+    
+    /** The unified-diff text of a diff component, from code or record entries. */
+    function genuiDiffText(raw) {
+      if (typeof raw.code === 'string') return raw.code;
+      if (!Array.isArray(raw.diffs)) return '';
+      const lines = [];
+      for (const entry of raw.diffs) {
+        const source = entry !== null && typeof entry === 'object' ? entry : {};
+        const path = String(source.path === null || source.path === undefined ? '' : source.path);
+        lines.push('--- ' + path);
+        lines.push('+++ ' + path);
+        lines.push('-' + String(source.oldText === null || source.oldText === undefined ? '' : source.oldText));
+        lines.push('+' + String(source.newText === null || source.newText === undefined ? '' : source.newText));
+      }
+      return lines.join('\n');
+    }
+    
+    /** The metric approximation of a stat or hero: delta becomes caption and tone. */
+    function genuiStatNode(raw, name) {
+      const labelMissing = (raw.label === null || raw.label === undefined)
+        && (raw.title === null || raw.title === undefined);
+      if (labelMissing) return { type: 'broken', name };
+      const value = formatMetricValue(raw.value);
+      if (value === null) return { type: 'broken', name };
+      const label = clip(String(raw.label === null || raw.label === undefined ? raw.title : raw.label), 40);
+      const delta = raw.delta === null || raw.delta === undefined ? null : String(raw.delta);
+      return {
+        type: 'metric',
+        label,
+        value,
+        tone: delta === null ? null : (delta.charAt(0) === '-' ? 'bad' : 'good'),
+        caption: delta === null ? null : clip(delta, 40),
+      };
+    }
+    
+    /** The steps of the dialect: statuses derive from the current index. */
+    function genuiStepsNode(raw) {
+      const steps = Array.isArray(raw.steps) ? raw.steps : null;
+      if (steps === null || steps.length === 0) return { type: 'broken', name: 'steps' };
+      const current = typeof raw.current === 'number' && Number.isFinite(raw.current) ? raw.current : -1;
+      const items = steps.map((step, index) => {
+        const source = step !== null && typeof step === 'object' ? step : {};
+        return {
+          label: clip(String(source.title === null || source.title === undefined ? '' : source.title), 60),
+          status: index < current ? 'done' : index === current ? 'current' : 'todo',
+          detail: source.desc === null || source.desc === undefined ? null : clip(String(source.desc), 80),
+        };
+      });
+      return { type: 'steps', items };
+    }
+    
+    /**
+     * Normalize one dialect component onto the view vocabulary. Unknown
+     * components become gray skip rows, damaged required fields become broken
+     * rows naming the component, and an entry without a component word
+     * contributes nothing at all.
+     * @param {unknown} raw one child value from the dialect JSON
+     * @returns {object|null} the normalized node, or null when it skips
+     */
+    function genuiNode(raw) {
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+        return null;
+      }
+      const type = raw.type;
+      if (typeof type !== 'string') return null;
+      switch (type) {
+        case 'text':
+          return {
+            type: 'text',
+            text: String(raw.content === null || raw.content === undefined ? '' : raw.content),
+            tone: toneOf(raw.tone),
+          };
+        case 'row':
+        case 'col':
+        case 'grid':
+          return { type: 'row', children: genuiChildren(raw.items) };
+        case 'card':
+          return {
+            type: 'group',
+            title: typeof raw.title === 'string' && raw.title.trim() !== '' ? raw.title : null,
+            children: genuiChildren(raw.items),
+          };
+        case 'hero':
+        case 'stat':
+          return genuiStatNode(raw, type);
+        case 'callout': {
+          let tone = toneOf(raw.tone);
+          if (tone !== 'good' && tone !== 'warn' && tone !== 'bad' && tone !== 'info') tone = 'info';
+          return {
+            type: 'callout',
+            tone,
+            title: raw.title === null || raw.title === undefined ? null : String(raw.title),
+            text: raw.content === null || raw.content === undefined ? '' : String(raw.content),
+          };
+        }
+        case 'steps':
+          return genuiStepsNode(raw);
+        case 'chart': {
+          const node = genuiChartNode(raw);
+          return node === null ? { type: 'broken', name: 'chart' } : node;
+        }
+        case 'list': {
+          const entries = Array.isArray(raw.items) ? raw.items : null;
+          if (entries === null || entries.length === 0) return { type: 'broken', name: 'list' };
+          const items = entries.map((entry) => {
+            const source = entry !== null && typeof entry === 'object' ? entry : {};
+            const title = source.title === null || source.title === undefined
+              ? (source.label === null || source.label === undefined
+                ? (source.name === null || source.name === undefined ? '' : source.name)
+                : source.label)
+              : source.title;
+            return {
+              title: clip(String(title), 60),
+              desc: source.desc === null || source.desc === undefined
+                ? (source.description === null || source.description === undefined ? null : clip(String(source.description), 160))
+                : clip(String(source.desc), 160),
+              trailing: source.trailing === null || source.trailing === undefined ? null : clip(String(source.trailing), 40),
+              icon: source.icon === null || source.icon === undefined ? null : clip(String(source.icon), 24),
+            };
+          });
+          return { type: 'list', items };
+        }
+        case 'keyvalue': {
+          const holder = raw.pairs !== null && raw.pairs !== undefined ? raw.pairs
+            : (raw.items !== null && raw.items !== undefined ? raw.items
+              : (raw.rows !== null && raw.rows !== undefined ? raw.rows
+                : (raw.entries !== null && raw.entries !== undefined ? raw.entries : null)));
+          const entries = Array.isArray(holder) ? holder : null;
+          if (entries === null || entries.length === 0) return { type: 'broken', name: 'keyvalue' };
+          const pairs = entries.map((entry) => {
+            const source = entry !== null && typeof entry === 'object' ? entry : {};
+            return {
+              k: clip(String(source.key === null || source.key === undefined
+                ? (source.label === null || source.label === undefined ? '' : source.label) : source.key), 60),
+              v: clip(String(source.value === null || source.value === undefined ? '' : source.value), 120),
+            };
+          });
+          return { type: 'kv', pairs };
+        }
+        case 'table': {
+          const rawColumns = raw.columns !== null && raw.columns !== undefined ? raw.columns : raw.headers;
+          const rawRows = raw.rows !== null && raw.rows !== undefined ? raw.rows
+            : (raw.data !== null && raw.data !== undefined ? raw.data : raw.items);
+          if (!Array.isArray(rawColumns) || rawColumns.length === 0
+            || !Array.isArray(rawRows) || rawRows.length === 0) return { type: 'broken', name: 'table' };
+          const columns = rawColumns.map((column) => clip(String(column === null || column === undefined ? '' : column), 40));
+          const rows = rawRows.map((row) => {
+            const cells = Array.isArray(row) ? row : [row];
+            return cells.map((cell) => clip(tableCellText(cell), 200));
+          });
+          return { type: 'table', columns, rows };
+        }
+        case 'timeline': {
+          const entries = Array.isArray(raw.items) ? raw.items : null;
+          if (entries === null || entries.length === 0) return { type: 'broken', name: 'timeline' };
+          const items = entries.map((entry) => {
+            const source = entry !== null && typeof entry === 'object' ? entry : {};
+            return {
+              time: source.time === null || source.time === undefined ? null : clip(String(source.time), 24),
+              title: clip(String(source.title === null || source.title === undefined ? '' : source.title), 60),
+              desc: source.desc === null || source.desc === undefined ? null : clip(String(source.desc), 160),
+            };
+          });
+          return { type: 'timeline', items };
+        }
+        case 'progress': {
+          const candidate = raw.percent !== null && raw.percent !== undefined ? raw.percent : raw.value;
+          const parsed = typeof candidate === 'number' ? candidate : parseFloat(String(candidate));
+          const percent = Number.isFinite(parsed) ? Math.max(0, Math.min(100, parsed)) : 0;
+          return {
+            type: 'progress',
+            percent,
+            label: raw.label === null || raw.label === undefined ? null : clip(String(raw.label), 60),
+            valueLabel: raw.valueLabel === null || raw.valueLabel === undefined ? null : clip(String(raw.valueLabel), 40),
+            shape: raw.variant === 'ring' ? 'ring' : 'bar',
+          };
+        }
+        case 'code':
+          return {
+            type: 'codeBlock',
+            lang: typeof raw.lang === 'string' && raw.lang !== '' ? clip(raw.lang, 12) : 'text',
+            code: String(raw.code !== null && raw.code !== undefined ? raw.code
+              : (raw.content !== null && raw.content !== undefined ? raw.content
+                : (raw.text !== null && raw.text !== undefined ? raw.text : ''))),
+          };
+        case 'copy':
+          return {
+            type: 'codeBlock',
+            lang: typeof raw.lang === 'string' && raw.lang !== '' ? clip(raw.lang, 12) : 'text',
+            code: String(raw.text !== null && raw.text !== undefined ? raw.text
+              : (raw.code !== null && raw.code !== undefined ? raw.code
+                : (raw.content !== null && raw.content !== undefined ? raw.content : ''))),
+          };
+        case 'json': {
+          const value = raw.value !== null && raw.value !== undefined ? raw.value : raw.data;
+          return { type: 'codeBlock', lang: 'json', code: JSON.stringify(value, null, 2) };
+        }
+        case 'diff':
+          return { type: 'codeBlock', lang: 'diff', code: genuiDiffText(raw), diff: true };
+        case 'badge':
+          return {
+            type: 'badge',
+            text: clip(String(raw.label === null || raw.label === undefined ? '' : raw.label), 24),
+            tone: typeof raw.tone === 'string' ? (GENUI_BADGE_TONES.get(raw.tone.toLowerCase()) || null) : null,
+          };
+        case 'arrow': {
+          const label = raw.label === null || raw.label === undefined ? null : String(raw.label);
+          return { type: 'tag', text: label !== null ? label : (raw.dir === 'down' ? '↓' : '→') };
+        }
+        case 'icon': {
+          const label = raw.label === null || raw.label === undefined ? null : String(raw.label);
+          return { type: 'tag', text: label !== null ? label : '◆' };
+        }
+        case 'avatar':
+          return {
+            type: 'avatar',
+            name: clip(String(raw.name === null || raw.name === undefined ? '' : raw.name), 40),
+            color: typeof raw.color === 'string' && HEX_COLOR.test(raw.color) ? raw.color : null,
+          };
+        case 'link':
+          return {
+            type: 'text',
+            text: String(raw.label === null || raw.label === undefined
+              ? (raw.text === null || raw.text === undefined ? '' : raw.text) : raw.label),
+            tone: null,
+          };
+        case 'breadcrumb': {
+          const entries = Array.isArray(raw.items) ? raw.items : [];
+          const parts = [];
+          for (const entry of entries) {
+            if (entry === null || entry === undefined) continue;
+            const label = typeof entry === 'object'
+              ? String(entry.label === null || entry.label === undefined ? '' : entry.label)
+              : String(entry);
+            if (label !== '') parts.push(label);
+          }
+          return { type: 'text', text: parts.join(' / '), tone: null };
+        }
+        case 'divider':
+          return { type: 'divider' };
+        case 'spacer':
+          return { type: 'spacer', h: 8 };
+        case 'tabs': {
+          const holders = Array.isArray(raw.tabs) ? raw.tabs : (Array.isArray(raw.items) ? raw.items : null);
+          if (holders === null || holders.length === 0) return { type: 'broken', name: 'tabs' };
+          const tabs = holders.map((holder) => {
+            const source = holder !== null && typeof holder === 'object' ? holder : {};
+            const label = source.label === null || source.label === undefined
+              ? (source.title === null || source.title === undefined ? '' : source.title)
+              : source.label;
+            const items = source.items !== null && source.items !== undefined ? source.items : source.content;
+            return { label: clip(String(label), 24), children: genuiChildren(items) };
+          });
+          return { type: 'tabs', tabs };
+        }
+        case 'accordion': {
+          const holders = Array.isArray(raw.items) ? raw.items : null;
+          if (holders === null || holders.length === 0) return { type: 'broken', name: 'accordion' };
+          const items = holders.map((holder) => {
+            const source = holder !== null && typeof holder === 'object' ? holder : {};
+            const title = source.title === null || source.title === undefined
+              ? (source.desc === null || source.desc === undefined ? '' : source.desc)
+              : source.title;
+            return { title: clip(String(title), 60), children: genuiChildren(source.items) };
+          });
+          return { type: 'accordion', items };
+        }
+        case 'carousel': {
+          const entries = Array.isArray(raw.items) ? raw.items : null;
+          if (entries === null || entries.length === 0) return { type: 'broken', name: 'carousel' };
+          const items = [];
+          for (const entry of entries) {
+            const node = genuiNode(entry);
+            if (node !== null) items.push(node);
+          }
+          return { type: 'carousel', items };
+        }
+        case 'image': {
+          const src = inlineImageSrc(raw.src);
+          if (src === null) return genuiSourceNode(raw, 'image');
+          return {
+            type: 'image',
+            src,
+            alt: raw.alt === null || raw.alt === undefined ? '' : clip(String(raw.alt), 80),
+          };
+        }
+        case 'image-group': {
+          const entries = Array.isArray(raw.items) ? raw.items : [];
+          const images = [];
+          for (const entry of entries) {
+            const candidate = entry !== null && typeof entry === 'object' ? entry.src : entry;
+            const src = inlineImageSrc(candidate);
+            if (src !== null) images.push(src);
+          }
+          if (images.length === 0) return genuiSourceNode(raw, 'image-group');
+          return { type: 'gallery', items: images };
+        }
+        default:
+          break;
+      }
+      if (GENUI_INTERACTIVE.has(type)) return { type: 'interactiveTag' };
+      if (GENUI_FIGURE.has(type)) {
+        const node = genuiChartNode(raw);
+        if (node !== null && node.type !== 'broken') return node;
+        return genuiSourceNode(raw, type);
+      }
+      return { type: 'unknown', name: type };
+    }
+    
+    /**
+     * Assemble the dialect root into a view stack: an array is its item list, a
+     * typeless root contributes title and items, a typed root is one component.
+     * Runs of interactive widgets aggregate into single interactive tags. A
+     * view with neither content nor a title hands the fence back.
+     * @param {object} json the parsed dialect body
+     * @returns {object|null} the stack node, or null when nothing is drawable
+     */
+    function genuiToView(json) {
+      let title = null;
+      let items;
+      if (Array.isArray(json)) {
+        items = json;
+      } else if (json.type === null || json.type === undefined) {
+        items = Array.isArray(json.items) ? json.items : [];
+        title = typeof json.title === 'string' && json.title.trim() !== '' ? json.title : null;
+      } else {
+        items = [json];
+      }
+      const children = [];
+      let pendingInteractive = false;
+      for (const raw of items) {
+        if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue;
+        const node = genuiNode(raw);
+        if (node === null) continue;
+        if (node.type === 'interactiveTag') {
+          pendingInteractive = true;
+          continue;
+        }
+        if (pendingInteractive) {
+          children.push({ type: 'interactiveTag' });
+          pendingInteractive = false;
+        }
+        children.push(node);
+      }
+      if (pendingInteractive) children.push({ type: 'interactiveTag' });
+      if (children.length === 0 && title === null) return null;
+      return { type: 'stack', title, children };
+    }
 
 
     const NS = 'dsh-visualizer';
@@ -1698,6 +2251,7 @@ window.__ModuleLoader__.load({
       cardMulti: '多选',
       cardSubmit: '提交选择',
       cardResend: '让它重发',
+      cardInteractive: '可交互内容',
       mermaidOffline: '图表渲染需要联网，当前显示源码',
       mermaidPreview: '预览',
       mermaidFullscreen: '全屏',
@@ -1721,6 +2275,7 @@ window.__ModuleLoader__.load({
       cardMulti: 'Multi-select',
       cardSubmit: 'Submit choices',
       cardResend: 'Ask it to resend',
+      cardInteractive: 'Interactive content',
       mermaidOffline: 'Rendering this diagram requires a network connection; the source is shown',
       mermaidPreview: 'Preview',
       mermaidFullscreen: 'Fullscreen',
@@ -1924,6 +2479,110 @@ window.__ModuleLoader__.load({
       'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}',
       '.dsvc-skip-broken{border-left:2px solid var(--dsw-alias-state-warn-primary)}',
       '.dsvc-skip-name{font-family:ui-monospace,Consolas,monospace;font-size:11px;border:1px dashed var(--dsw-alias-border-l2);border-radius:5px;padding:1px 6px}',
+      // genui dialect: mapped components reuse the card frame and token palette.
+      '.dsvc-group{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);',
+      'border-radius:var(--dsw-radius-md,8px);padding:12px;display:flex;flex-direction:column;gap:12px;min-width:0}',
+      '.dsvc-group-tt{font-size:13px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary);',
+      'overflow-wrap:anywhere}',
+      '.dsvc-list{display:flex;flex-direction:column;min-width:0}',
+      '.dsvc-list-li{display:flex;align-items:flex-start;gap:10px;padding:8px 2px;border-bottom:1px solid var(--dsw-alias-border-l2)}',
+      '.dsvc-list .dsvc-list-li:last-child{border-bottom:none}',
+      '.dsvc-list-ic{flex:none;width:18px;text-align:center;color:var(--dsw-alias-label-caption)}',
+      '.dsvc-list-bd{flex:1;min-width:0}',
+      '.dsvc-list-tt{font-size:14px;line-height:20px;font-weight:500;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}',
+      '.dsvc-list-ds{font-size:12px;line-height:18px;color:var(--dsw-alias-label-caption);margin-top:1px;overflow-wrap:anywhere}',
+      '.dsvc-list-tr{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
+      'font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}',
+      '.dsvc-kv{display:flex;flex-direction:column;min-width:0}',
+      '.dsvc-kv-row{display:flex;gap:12px;padding:6px 0;border-bottom:1px solid var(--dsw-alias-border-l2);font-size:13px;line-height:20px}',
+      '.dsvc-kv .dsvc-kv-row:last-child{border-bottom:none}',
+      '.dsvc-kv-k{flex:none;max-width:45%;color:var(--dsw-alias-label-caption);overflow-wrap:anywhere}',
+      '.dsvc-kv-v{flex:1;min-width:0;color:var(--dsw-alias-label-primary);font-weight:500;overflow-wrap:anywhere}',
+      '.dsvc-table{width:100%;border-collapse:collapse;font-size:12.5px;line-height:19px}',
+      '.dsvc-table th{text-align:left;padding:7px 10px;color:var(--dsw-alias-label-secondary);font-weight:600;',
+      'background:var(--dsw-alias-bg-layer-2);border-bottom:1px solid var(--dsw-alias-border-l2);white-space:nowrap;',
+      'overflow:hidden;text-overflow:ellipsis;max-width:160px}',
+      '.dsvc-table td{padding:7px 10px;color:var(--dsw-alias-label-primary);border-bottom:1px solid var(--dsw-alias-border-l2);',
+      'overflow-wrap:anywhere;vertical-align:top}',
+      '.dsvc-table tr:last-child td{border-bottom:none}',
+      '.dsvc-tl{display:flex;flex-direction:column}',
+      '.dsvc-tl-ti{display:flex;gap:12px}',
+      '.dsvc-tl-rail{display:flex;flex-direction:column;align-items:center}',
+      '.dsvc-tl-dot{flex:none;width:9px;height:9px;border-radius:50%;border:2px solid var(--dsw-alias-brand-primary);',
+      'background:var(--dsw-alias-bg-layer-1,#fff);margin-top:5px}',
+      '.dsvc-tl-ln{width:2px;flex:1;background:var(--dsw-alias-border-l1);min-height:14px;margin:2px 0}',
+      '.dsvc-tl-bd{flex:1;padding-bottom:12px;min-width:0}',
+      '.dsvc-tl .dsvc-tl-ti:last-child .dsvc-tl-bd{padding-bottom:2px}',
+      '.dsvc-tl-tm{font-size:11px;line-height:16px;color:var(--dsw-alias-label-caption);font-variant-numeric:tabular-nums}',
+      '.dsvc-tl-tt{font-size:14px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary);margin-top:1px}',
+      '.dsvc-tl-ds{font-size:12px;line-height:18px;color:var(--dsw-alias-label-caption);margin-top:1px;overflow-wrap:anywhere}',
+      '.dsvc-progress{display:flex;flex-direction:column;gap:6px;min-width:0}',
+      '.dsvc-progress-ring{flex-direction:row;align-items:center;gap:16px}',
+      '.dsvc-progress-hd{display:flex;justify-content:space-between;gap:12px;font-size:12px;line-height:18px}',
+      '.dsvc-progress-lb{color:var(--dsw-alias-label-secondary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dsvc-progress-val{color:var(--dsw-alias-label-primary);font-weight:600;font-variant-numeric:tabular-nums}',
+      '.dsvc-progress-bar{position:relative;height:8px;border-radius:4px;background:var(--dsw-alias-bg-layer-2);',
+      'border:1px solid var(--dsw-alias-border-l1);overflow:hidden}',
+      '.dsvc-progress-bar i{display:block;height:100%;background:var(--dsw-alias-brand-primary);border-radius:inherit}',
+      '.dsvc-code{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);',
+      'border-radius:var(--dsw-radius-md,8px);overflow:hidden;min-width:0}',
+      '.dsvc-code-hd{display:flex;align-items:center;padding:6px 12px;border-bottom:1px solid var(--dsw-alias-border-l2)}',
+      '.dsvc-code-lg{color:var(--dsw-alias-label-caption);font-size:11px;letter-spacing:.02em;',
+      'font-family:ui-monospace,Consolas,monospace}',
+      '.dsvc-code-pre{margin:0;padding:10px 12px;max-height:260px;overflow:auto;font-family:ui-monospace,Consolas,monospace;',
+      'font-size:12px;line-height:1.55;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;word-break:break-all}',
+      '.dsvc-code-line{display:block}',
+      '.dsvc-code-line.add{color:var(--dsw-alias-state-success-primary)}',
+      '.dsvc-code-line.del{color:var(--dsw-alias-state-error-primary)}',
+      '.dsvc-code-line.hunk{color:var(--dsw-alias-label-caption)}',
+      '.dsvc-badge{display:inline-flex;align-self:flex-start;font-size:11px;line-height:16px;border-radius:99px;padding:2px 10px;',
+      'color:var(--dsw-alias-brand-primary);background:color-mix(in oklab,var(--dsw-alias-brand-primary) 12%,transparent);',
+      'border:1px solid color-mix(in oklab,var(--dsw-alias-brand-primary) 40%,transparent)}',
+      '.dsvc-badge.dsvc-badge-good{color:var(--dsw-alias-state-success-primary);',
+      'background:color-mix(in oklab,var(--dsw-alias-state-success-primary) 10%,transparent);',
+      'border-color:color-mix(in oklab,var(--dsw-alias-state-success-primary) 40%,transparent)}',
+      '.dsvc-badge.dsvc-badge-warn{color:var(--dsw-alias-state-warn-primary);',
+      'background:color-mix(in oklab,var(--dsw-alias-state-warn-primary) 10%,transparent);',
+      'border-color:color-mix(in oklab,var(--dsw-alias-state-warn-primary) 40%,transparent)}',
+      '.dsvc-badge.dsvc-badge-bad{color:var(--dsw-alias-state-error-primary);',
+      'background:color-mix(in oklab,var(--dsw-alias-state-error-primary) 10%,transparent);',
+      'border-color:color-mix(in oklab,var(--dsw-alias-state-error-primary) 40%,transparent)}',
+      '.dsvc-tag{display:inline-flex;align-self:flex-start;font-size:12px;line-height:18px;border-radius:6px;padding:2px 10px;',
+      'color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1)}',
+      '.dsvc-avatar{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;flex:none;',
+      'color:var(--dsw-alias-label-primary-inverted);font-size:13px;font-weight:600}',
+      '.dsvc-tabs{display:flex;flex-direction:column;gap:10px;min-width:0}',
+      '.dsvc-tabbar{display:flex;gap:6px;overflow-x:auto;border-bottom:1px solid var(--dsw-alias-border-l2);padding-bottom:6px}',
+      '.dsvc-tab{border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);',
+      'border-radius:var(--dsw-radius-md,8px);padding:5px 12px;font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}',
+      '.dsvc-tab:hover{color:var(--dsw-alias-label-primary)}',
+      '.dsvc-tab.on{color:var(--dsw-alias-brand-primary);background:color-mix(in oklab,var(--dsw-alias-brand-primary) 10%,transparent);',
+      'border-color:color-mix(in oklab,var(--dsw-alias-brand-primary) 35%,transparent)}',
+      '.dsvc-tab:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+      '.dsvc-tab-pane{display:flex;flex-direction:column;gap:12px;min-width:0}',
+      '.dsvc-acc{display:flex;flex-direction:column;border:1px solid var(--dsw-alias-border-l1);',
+      'border-radius:var(--dsw-radius-md,8px);overflow:hidden}',
+      '.dsvc-acc-item{border-bottom:1px solid var(--dsw-alias-border-l1)}',
+      '.dsvc-acc-item:last-child{border-bottom:none}',
+      '.dsvc-acc-h{display:flex;width:100%;align-items:center;gap:8px;text-align:left;background:var(--dsw-alias-bg-layer-2);',
+      'border:none;padding:10px 12px;font:inherit;font-size:13px;color:var(--dsw-alias-label-primary);cursor:pointer}',
+      '.dsvc-acc-h:hover{color:var(--dsw-alias-brand-primary)}',
+      '.dsvc-acc-h:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px}',
+      '.dsvc-acc-ar{margin-left:auto;color:var(--dsw-alias-label-caption)}',
+      '.dsvc-acc-item.open .dsvc-acc-ar{transform:rotate(90deg)}',
+      '.dsvc-acc-b{padding:10px 12px;display:flex;flex-direction:column;gap:12px;min-width:0}',
+      '.dsvc-carousel{display:flex;gap:10px;overflow-x:auto;padding-bottom:4px;scroll-snap-type:x proximity}',
+      '.dsvc-carousel-item{flex:0 0 min(260px,80%);min-width:0;scroll-snap-align:start}',
+      '.dsvc-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}',
+      '.dsvc-gallery-img{display:block;width:100%;height:auto;border-radius:var(--dsw-radius-md,8px);',
+      'border:1px solid var(--dsw-alias-border-l1)}',
+      '.dsvc-image{display:block;max-width:100%;height:auto;border-radius:var(--dsw-radius-md,8px);',
+      'border:1px solid var(--dsw-alias-border-l1)}',
+      '.dsvc-inttag{display:inline-flex;align-self:flex-start;align-items:center;gap:8px;padding:6px 12px;',
+      'border-radius:var(--dsw-radius-md,8px);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);',
+      'background:var(--dsw-alias-bg-layer-2);border:1px dashed var(--dsw-alias-border-l2)}',
+      '.dsvc-divider{border:none;border-top:1px solid var(--dsw-alias-border-l1);height:0;margin:2px 0}',
+      '.dsvc-spacer{flex:none}',
       // dsh-mermaid fence: card frame, degrade view, skeleton, fullscreen stage.
       // The stage sits at 1050: above page content, below the 1100 modal layer.
       '.dsm-card{display:flex;flex-direction:column;margin:6px 0;border:.5px solid var(--dsw-alias-border-l1);',
@@ -2845,6 +3504,371 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** A dialect card: a titled inset group of child nodes. */
+    function CardGroup(props) {
+      const node = props.node;
+      const shared = cardNodeProps(props);
+      return h(
+        'div',
+        { className: 'dsvc-group' },
+        node.title === null ? null : h('div', { className: 'dsvc-group-tt' }, node.title),
+        node.children.map(function (child, index) {
+          return h(CardNode, Object.assign({ key: 'g' + index, node: child }, shared));
+        }),
+      );
+    }
+
+    /** The list glyph for one icon word, defaulting to a plain bullet. */
+    function listIconGlyph(name) {
+      const glyphs = { check: '✓', warn: '⚠', info: 'ℹ', file: '▤', folder: '◫', code: '⌨', chart: '▚' };
+      return Object.prototype.hasOwnProperty.call(glyphs, name) ? glyphs[name] : '•';
+    }
+
+    /** A dialect list: title rows with icon, description, and trailing text. */
+    function CardList(props) {
+      const node = props.node;
+      return h(
+        'div',
+        { className: 'dsvc-list' },
+        node.items.map(function (item, index) {
+          return h(
+            'div',
+            { key: 'li' + index, className: 'dsvc-list-li' },
+            item.icon === null ? null : h('span', { className: 'dsvc-list-ic', 'aria-hidden': true }, listIconGlyph(item.icon)),
+            h(
+              'div',
+              { className: 'dsvc-list-bd' },
+              h('div', { className: 'dsvc-list-tt' }, item.title),
+              item.desc === null ? null : h('div', { className: 'dsvc-list-ds' }, item.desc),
+            ),
+            item.trailing === null ? null : h('span', { className: 'dsvc-list-tr' }, item.trailing),
+          );
+        }),
+      );
+    }
+
+    /** A dialect keyvalue: one key/value row per pair. */
+    function CardKeyValue(props) {
+      const node = props.node;
+      return h(
+        'div',
+        { className: 'dsvc-kv' },
+        node.pairs.map(function (pair, index) {
+          return h(
+            'div',
+            { key: 'p' + index, className: 'dsvc-kv-row' },
+            h('span', { className: 'dsvc-kv-k' }, pair.k),
+            h('span', { className: 'dsvc-kv-v' }, pair.v),
+          );
+        }),
+      );
+    }
+
+    /** A dialect table: a header row plus one row per entry. */
+    function CardTable(props) {
+      const node = props.node;
+      return h(
+        'table',
+        { className: 'dsvc-table' },
+        h(
+          'thead',
+          null,
+          h(
+            'tr',
+            null,
+            node.columns.map(function (column, index) {
+              return h('th', { key: 'h' + index }, column);
+            }),
+          ),
+        ),
+        h(
+          'tbody',
+          null,
+          node.rows.map(function (row, rowIndex) {
+            return h(
+              'tr',
+              { key: 'r' + rowIndex },
+              row.map(function (cell, cellIndex) {
+                return h('td', { key: 'c' + cellIndex }, cell);
+              }),
+            );
+          }),
+        ),
+      );
+    }
+
+    /** A dialect timeline: a dotted rail with time, title, and description. */
+    function CardTimeline(props) {
+      const node = props.node;
+      return h(
+        'div',
+        { className: 'dsvc-tl' },
+        node.items.map(function (item, index) {
+          const last = index === node.items.length - 1;
+          return h(
+            'div',
+            { key: 't' + index, className: 'dsvc-tl-ti' },
+            h(
+              'div',
+              { className: 'dsvc-tl-rail' },
+              h('span', { className: 'dsvc-tl-dot', 'aria-hidden': true }),
+              last ? null : h('div', { className: 'dsvc-tl-ln' }),
+            ),
+            h(
+              'div',
+              { className: 'dsvc-tl-bd' },
+              item.time === null ? null : h('div', { className: 'dsvc-tl-tm' }, item.time),
+              h('div', { className: 'dsvc-tl-tt' }, item.title),
+              item.desc === null ? null : h('div', { className: 'dsvc-tl-ds' }, item.desc),
+            ),
+          );
+        }),
+      );
+    }
+
+    /** The spoken progress line for one progress node. */
+    function progressAria(node) {
+      return (node.label === null ? '' : node.label + ' ') + Math.round(node.percent) + '%';
+    }
+
+    /** A dialect progress: a track or a ring, with label and value text. */
+    function CardProgress(props) {
+      const node = props.node;
+      const right = node.valueLabel !== null ? node.valueLabel : Math.round(node.percent) + '%';
+      if (node.shape === 'ring') {
+        const radius = 22;
+        const circumference = 2 * Math.PI * radius;
+        return h(
+          'div',
+          { className: 'dsvc-progress dsvc-progress-ring' },
+          h(
+            'svg',
+            { viewBox: '0 0 56 56', width: 56, height: 56, role: 'img', 'aria-label': progressAria(node) },
+            h('circle', {
+              cx: 28, cy: 28, r: radius, fill: 'none',
+              stroke: 'var(--dsw-alias-border-l1)', 'stroke-width': 6,
+            }),
+            h('circle', {
+              cx: 28, cy: 28, r: radius, fill: 'none',
+              stroke: 'var(--dsw-alias-brand-primary)', 'stroke-width': 6,
+              'stroke-linecap': 'round',
+              'stroke-dasharray': (node.percent / 100 * circumference) + ' ' + circumference,
+              transform: 'rotate(-90 28 28)',
+            }),
+          ),
+          h(
+            'div',
+            { className: 'dsvc-progress-hd' },
+            node.label === null ? null : h('span', { className: 'dsvc-progress-lb' }, node.label),
+            h('span', { className: 'dsvc-progress-val' }, right),
+          ),
+        );
+      }
+      return h(
+        'div',
+        { className: 'dsvc-progress' },
+        h(
+          'div',
+          { className: 'dsvc-progress-hd' },
+          node.label === null ? null : h('span', { className: 'dsvc-progress-lb' }, node.label),
+          h('span', { className: 'dsvc-progress-val' }, right),
+        ),
+        h(
+          'div',
+          {
+            className: 'dsvc-progress-bar',
+            role: 'progressbar',
+            'aria-valuenow': Math.round(node.percent),
+            'aria-valuemin': 0,
+            'aria-valuemax': 100,
+            'aria-label': progressAria(node),
+          },
+          h('i', { style: { width: node.percent + '%' } }),
+        ),
+      );
+    }
+
+    /** The tone class of one diff source line, or an empty string. */
+    function diffLineClass(line) {
+      if (line.indexOf('+') === 0) return 'add';
+      if (line.indexOf('-') === 0) return 'del';
+      if (line.indexOf('@@') === 0) return 'hunk';
+      return '';
+    }
+
+    /** A dialect code block: a language chip above the source. */
+    function CardCodeBlock(props) {
+      const node = props.node;
+      const children = node.diff
+        ? node.code.split('\n').map(function (line, index) {
+          return h('div', { key: 'l' + index, className: 'dsvc-code-line ' + diffLineClass(line) },
+            line === '' ? '\u00a0' : line);
+        })
+        : [node.code];
+      return h(
+        'div',
+        { className: 'dsvc-code' },
+        h(
+          'div',
+          { className: 'dsvc-code-hd' },
+          h('span', { className: 'dsvc-code-lg' }, node.lang),
+        ),
+        h.apply(null, ['pre', { className: 'dsvc-code-pre' }].concat(children)),
+      );
+    }
+
+    /** A dialect badge: a small tone pill. */
+    function CardBadge(props) {
+      const node = props.node;
+      return h('span', { className: 'dsvc-badge' + (node.tone === null ? '' : ' dsvc-badge-' + node.tone) }, node.text);
+    }
+
+    /** A dialect tag: a neutral chip for arrows and icons. */
+    function CardTag(props) {
+      const node = props.node;
+      return h('span', { className: 'dsvc-tag' }, node.text);
+    }
+
+    /** A dialect avatar: a circle with the initial of the name. */
+    function CardAvatar(props) {
+      const node = props.node;
+      const letters = Array.from(node.name);
+      const letter = letters.length > 0 ? letters[0] : '·';
+      const style = { background: node.color === null ? 'var(--dsw-alias-brand-primary)' : node.color };
+      return h('span', { className: 'dsvc-avatar', style: style, 'aria-label': node.name }, letter);
+    }
+
+    /** Dialect tabs: one active pane behind a tab bar. */
+    function CardTabs(props) {
+      const node = props.node;
+      const active = React.useState(0);
+      const index = active[0];
+      const setIndex = active[1];
+      const shared = cardNodeProps(props);
+      return h(
+        'div',
+        { className: 'dsvc-tabs' },
+        h(
+          'div',
+          { className: 'dsvc-tabbar', role: 'tablist' },
+          node.tabs.map(function (tab, tabIndex) {
+            return h(
+              'button',
+              {
+                key: 'b' + tabIndex,
+                type: 'button',
+                role: 'tab',
+                className: 'dsvc-tab' + (tabIndex === index ? ' on' : ''),
+                'aria-selected': tabIndex === index,
+                onClick: function () { setIndex(tabIndex); },
+              },
+              tab.label,
+            );
+          }),
+        ),
+        node.tabs.map(function (tab, tabIndex) {
+          if (tabIndex !== index) return null;
+          return h(
+            'div',
+            { key: 'p' + tabIndex, className: 'dsvc-tab-pane', role: 'tabpanel' },
+            tab.children.map(function (child, childIndex) {
+              return h(CardNode, Object.assign({ key: 'c' + childIndex, node: child }, shared));
+            }),
+          );
+        }),
+      );
+    }
+
+    /** A dialect accordion: sections that expand one at a time, first open. */
+    function CardAccordion(props) {
+      const node = props.node;
+      const opened = React.useState(0);
+      const openIndex = opened[0];
+      const setOpenIndex = opened[1];
+      const shared = cardNodeProps(props);
+      return h(
+        'div',
+        { className: 'dsvc-acc' },
+        node.items.map(function (item, index) {
+          const isOpen = index === openIndex;
+          return h(
+            'div',
+            { key: 'a' + index, className: 'dsvc-acc-item' + (isOpen ? ' open' : '') },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsvc-acc-h',
+                'aria-expanded': isOpen,
+                onClick: function () { setOpenIndex(isOpen ? -1 : index); },
+              },
+              item.title,
+              h('span', { className: 'dsvc-acc-ar', 'aria-hidden': true }, '▸'),
+            ),
+            isOpen ? h(
+              'div',
+              { className: 'dsvc-acc-b' },
+              item.children.map(function (child, childIndex) {
+                return h(CardNode, Object.assign({ key: 'c' + childIndex, node: child }, shared));
+              }),
+            ) : null,
+          );
+        }),
+      );
+    }
+
+    /** A dialect carousel: a horizontally scrolling strip of child cards. */
+    function CardCarousel(props) {
+      const node = props.node;
+      const shared = cardNodeProps(props);
+      return h(
+        'div',
+        { className: 'dsvc-carousel' },
+        node.items.map(function (child, index) {
+          return h(
+            'div',
+            { key: 'ci' + index, className: 'dsvc-carousel-item' },
+            h(CardNode, Object.assign({ node: child }, shared)),
+          );
+        }),
+      );
+    }
+
+    /** A dialect gallery of inline data: URI images. */
+    function CardGallery(props) {
+      const node = props.node;
+      return h(
+        'div',
+        { className: 'dsvc-gallery' },
+        node.items.map(function (src, index) {
+          return h('img', { key: 'g' + index, src: src, alt: '', className: 'dsvc-gallery-img' });
+        }),
+      );
+    }
+
+    /** One inline data: URI image. */
+    function CardImage(props) {
+      const node = props.node;
+      return h('img', { src: node.src, alt: node.alt, className: 'dsvc-image' });
+    }
+
+    /** The aggregated tag standing in for the dialect's interactive widgets. */
+    function CardInteractive(props) {
+      const t = props.t;
+      return h('div', { className: 'dsvc-inttag', role: 'note' }, t('cardInteractive'));
+    }
+
+    /** A dialect divider: one hairline rule. */
+    function CardDivider() {
+      return h('div', { className: 'dsvc-divider', role: 'separator' });
+    }
+
+    /** A dialect spacer: a fixed-height gap. */
+    function CardSpacer(props) {
+      const node = props.node;
+      return h('div', { className: 'dsvc-spacer', style: { height: node.h + 'px' }, 'aria-hidden': true });
+    }
+
     /** One skipped or damaged child: a gray row naming the component. */
     function CardSkip(props) {
       const node = props.node;
@@ -2861,7 +3885,12 @@ window.__ModuleLoader__.load({
       );
     }
 
-    const CARD_MIN_WIDTHS = { metric: '96px', chart: '260px', compare: '280px', options: '220px', confirm: '220px' };
+    const CARD_MIN_WIDTHS = {
+      metric: '96px', chart: '260px', compare: '280px', options: '220px', confirm: '220px',
+      table: '280px', timeline: '220px', list: '240px', kv: '220px', progress: '220px',
+      codeBlock: '260px', tabs: '280px', accordion: '240px', carousel: '280px', gallery: '260px',
+      image: '200px', group: '240px',
+    };
 
     function cardNodeProps(props) {
       const copy = {};
@@ -2912,6 +3941,42 @@ window.__ModuleLoader__.load({
           return h(CardOptions, props);
         case 'confirm':
           return h(CardConfirm, props);
+        case 'group':
+          return h(CardGroup, props);
+        case 'list':
+          return h(CardList, props);
+        case 'kv':
+          return h(CardKeyValue, props);
+        case 'table':
+          return h(CardTable, props);
+        case 'timeline':
+          return h(CardTimeline, props);
+        case 'progress':
+          return h(CardProgress, props);
+        case 'codeBlock':
+          return h(CardCodeBlock, props);
+        case 'badge':
+          return h(CardBadge, props);
+        case 'tag':
+          return h(CardTag, props);
+        case 'avatar':
+          return h(CardAvatar, props);
+        case 'tabs':
+          return h(CardTabs, props);
+        case 'accordion':
+          return h(CardAccordion, props);
+        case 'carousel':
+          return h(CardCarousel, props);
+        case 'gallery':
+          return h(CardGallery, props);
+        case 'image':
+          return h(CardImage, props);
+        case 'interactiveTag':
+          return h(CardInteractive, props);
+        case 'divider':
+          return h(CardDivider, props);
+        case 'spacer':
+          return h(CardSpacer, props);
         default:
           return h(CardSkip, props);
       }

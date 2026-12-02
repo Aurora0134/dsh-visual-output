@@ -134,7 +134,7 @@ window.__ModuleLoader__.load({
     const WHITESPACE_PARENTS = new Set(['svg', 'g', 'defs', 'linearGradient', 'radialGradient']);
     
     const SVG_NS = 'http://www.w3.org/2000/svg';
-    const ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+    const ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
     const UUID_LIKE = /[^A-Za-z0-9_-]/g;
     
     const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
@@ -146,7 +146,7 @@ window.__ModuleLoader__.load({
     const COLOR_FUNCTION = /^(?:rgb|rgba|hsl|hsla)\(\s*[-+0-9.%\s,/]+\s*\)$/i;
     const COLOR_HEX = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
     const COLOR_NAME = /^[a-zA-Z]{3,24}$/;
-    const URL_PAINT = /^url\(\s*#([a-z][a-z0-9-]{0,31})\s*\)$/;
+    const URL_PAINT = /^url\(\s*#([a-zA-Z][a-zA-Z0-9_-]{0,31})\s*\)$/;
     
     class SvgError extends Error {
       constructor(message) {
@@ -451,7 +451,7 @@ window.__ModuleLoader__.load({
       if (trimmed === '') fail('attribute "' + key + '" on <' + element + '> is empty');
       if (key === 'id') {
         if (!ID_PATTERN.test(trimmed)) {
-          fail('id "' + trimmed + '" must match [a-z][a-z0-9-]{0,31}');
+          fail('id "' + trimmed + '" must match [a-zA-Z][a-zA-Z0-9_-]{0,31}');
         }
         return;
       }

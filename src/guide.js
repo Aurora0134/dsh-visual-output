@@ -48,6 +48,7 @@ export const GUIDE = [
   '- One root <svg> with a viewBox. No HTML, Markdown, XML declaration, DOCTYPE, comment, CDATA, or processing instruction.',
   '- Allowed elements: svg, g, path, rect, circle, ellipse, line, polyline, polygon, text, tspan, defs, linearGradient, radialGradient, stop.',
   '- No style/class attributes, no href or xlink:href, no event attributes, no <style>, <use>, <image>, <script>, <foreignObject>, or animation elements.',
+  '- Gradient ids must start with a letter and use only letters, digits, hyphens, or underscores, at most 32 characters. Reference them as fill="url(#id)".',
   '- Total SVG source at most 24 KB; at most 1500 nodes; text nodes at most 200 characters.',
   '- Keep the element count under about 120. A visual that needs more is usually two visuals.',
   '',

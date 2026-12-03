@@ -35,14 +35,10 @@
  *    unidentified body, and every over-limit body fall through to the inner
  *    layers by rendering props.children. The same fence key also carries the
  *    genui dialect (typeless roots, items arrays, stat/card/list/table/...),
- *    which this layer maps onto the card node vocabulary; interactive
- *    widgets aggregate into one interactive tag and undrawable figures show
- *    their source. A body that names a component but
- *    cannot parse renders the raw source with a resend button; the resend
- *    click and the options/confirm answers are sent as user messages through
- *    ctx.sessions.binding(sessionId).session.prompt, the same face the shipped
- *    conversation service uses; a host without that binding degrades to
- *    copying the reply text to the clipboard.
+ *    which this layer maps onto the card node vocabulary; unsupported
+ *    interactive widgets aggregate into one passive tag and undrawable
+ *    figures show their source. A body that names a component but cannot parse
+ *    renders the raw source without an action.
  *  - Owner props: phase, block.time, block.isError, block.args.text(key),
  *    block.args.value(key), block.args.complete(key), block.args.stringLength(key).
  *  - ctx.locale.register / bind, ctx.effect.
@@ -113,13 +109,6 @@ window.__ModuleLoader__.load({
       noPayload: '没有收到 SVG 内容。',
       notRendered: '这张图未被接受，因此没有显示。',
       boundary: '这张图无法显示。',
-      cardAnswered: '已回答',
-      cardExpired: '已过期',
-      cardWaiting: '等待回答',
-      cardSingle: '单选',
-      cardMulti: '多选',
-      cardSubmit: '提交选择',
-      cardResend: '让它重发',
       cardInteractive: '可交互内容',
       mermaidOffline: '图表渲染需要联网，当前显示源码',
       mermaidPreview: '预览',
@@ -137,13 +126,6 @@ window.__ModuleLoader__.load({
       noPayload: 'No SVG payload was received.',
       notRendered: 'This visual was rejected, so it was not shown.',
       boundary: 'This visual could not be displayed.',
-      cardAnswered: 'Answered',
-      cardExpired: 'Expired',
-      cardWaiting: 'Awaiting answer',
-      cardSingle: 'Single choice',
-      cardMulti: 'Multi-select',
-      cardSubmit: 'Submit choices',
-      cardResend: 'Ask it to resend',
       cardInteractive: 'Interactive content',
       mermaidOffline: 'Rendering this diagram requires a network connection; the source is shown',
       mermaidPreview: 'Preview',
@@ -224,11 +206,6 @@ window.__ModuleLoader__.load({
       '.dsv-cards-source{margin:8px 12px;padding:10px 12px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);',
       'border-radius:var(--dsw-radius-md,8px);font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.55;',
       'color:var(--dsw-alias-label-secondary);white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto}',
-      '.dsv-cards-resend{align-self:flex-start;margin:0 12px 12px;border:1px solid color-mix(in oklab,var(--dsw-alias-brand-primary) 55%,transparent);',
-      'color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-1,#fff);border-radius:var(--dsw-radius-md,8px);',
-      'padding:6px 16px;font:inherit;font-size:13px;cursor:pointer}',
-      '.dsv-cards-resend:disabled{opacity:.55;cursor:default}',
-      '.dsv-cards-resend:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
       '.dsvc-tone-good{--dsvc-c:var(--dsw-alias-state-success-primary)}',
       '.dsvc-tone-warn{--dsvc-c:var(--dsw-alias-state-warn-primary)}',
       '.dsvc-tone-bad{--dsvc-c:var(--dsw-alias-state-error-primary)}',
@@ -298,52 +275,6 @@ window.__ModuleLoader__.load({
       '.dsvc-compare-col .dsvc-compare-rw:first-of-type{border-top:none}',
       '.dsvc-compare-k{color:var(--dsw-alias-label-caption);min-width:0}',
       '.dsvc-compare-v{font-weight:600;font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}',
-      '.dsvc-optcard{border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,8px);padding:6px;min-width:0}',
-      '.dsvc-opt-st{display:flex;align-items:center;gap:8px;padding:6px 10px 8px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
-      '.dsvc-opt-chip{flex:none;font-size:11px;border-radius:99px;padding:2px 10px;border:1px solid var(--dsw-alias-border-l1);',
-      'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary)}',
-      '.dsvc-opt-st.answered .dsvc-opt-chip{color:var(--dsw-alias-state-success-primary);border-color:color-mix(in oklab,var(--dsw-alias-state-success-primary) 45%,transparent)}',
-      '.dsvc-opt-st.waiting .dsvc-opt-chip{color:var(--dsw-alias-state-business-primary)}',
-      '.dsvc-opt-st.expired .dsvc-opt-chip{color:var(--dsw-alias-label-caption)}',
-      '.dsvc-opt-sum{color:var(--dsw-alias-label-primary);font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-      '.dsvc-optrow{display:flex;align-items:flex-start;gap:10px;width:100%;text-align:left;margin:4px 0;padding:11px 13px;min-width:0;',
-      'background:var(--dsw-alias-bg-layer-1,#fff);border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,8px);',
-      'color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer}',
-      '.dsvc-optrow:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-2)}',
-      '.dsvc-optrow:disabled{opacity:.55;cursor:default}',
-      '.dsvc-optrow:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-      '.dsvc-optrow.sel{border-color:var(--dsw-alias-brand-primary);background:color-mix(in oklab,var(--dsw-alias-brand-primary) 8%,transparent)}',
-      '.dsvc-opt-mk{width:18px;height:18px;border-radius:50%;border:2px solid var(--dsw-alias-border-l2);flex:none;margin-top:1px;',
-      'display:grid;place-items:center;color:var(--dsw-alias-label-primary-inverted)}',
-      '.dsvc-optrow.multi .dsvc-opt-mk{border-radius:6px}',
-      '.dsvc-optrow.sel .dsvc-opt-mk{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-brand-primary)}',
-      '.dsvc-opt-tx{flex:1;min-width:0}',
-      '.dsvc-opt-l{font-size:14px;line-height:20px}',
-      '.dsvc-opt-d{font-size:12px;line-height:18px;color:var(--dsw-alias-label-caption);margin-top:1px}',
-      '.dsvc-opt-submit{display:block;width:calc(100% - 4px);margin:6px 2px;border:none;cursor:pointer;',
-      'background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-on-color);border-radius:var(--dsw-radius-md,8px);',
-      'padding:9px;font:inherit;font-size:13px;font-weight:600}',
-      '.dsvc-opt-submit:disabled{opacity:.5;cursor:default}',
-      '.dsvc-opt-submit:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-      '.dsvc-freetxt{display:flex;gap:8px;margin:6px 0;padding:0 2px}',
-      '.dsvc-freetxt-input{flex:1;min-width:0;background:var(--dsw-alias-bg-layer-1,#fff);border:1px solid var(--dsw-alias-border-l1);',
-      'border-radius:var(--dsw-radius-md,8px);padding:9px 12px;color:var(--dsw-alias-label-primary);font:inherit;font-size:14px}',
-      '.dsvc-freetxt-input:focus{outline:none;border-color:var(--dsw-alias-brand-primary)}',
-      '.dsvc-freetxt-btn{border:none;cursor:pointer;background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-on-color);',
-      'border-radius:var(--dsw-radius-md,8px);padding:0 16px;font:inherit;font-size:13px;font-weight:600}',
-      '.dsvc-freetxt-btn:disabled{opacity:.5;cursor:default}',
-      '.dsvc-freetxt-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-      '.dsvc-confirm{display:flex;gap:10px;align-items:center}',
-      '.dsvc-confirm-cf{flex:1;border:none;cursor:pointer;background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-on-color);',
-      'border-radius:var(--dsw-radius-md,8px);padding:11px;font:inherit;font-weight:600;font-size:14px}',
-      '.dsvc-confirm-cc{border:1px solid var(--dsw-alias-border-l1);cursor:pointer;background:var(--dsw-alias-bg-layer-1,#fff);',
-      'border-radius:var(--dsw-radius-md,8px);padding:11px 16px;color:var(--dsw-alias-label-secondary);font:inherit;font-size:14px}',
-      '.dsvc-confirm-cf:disabled,.dsvc-confirm-cc:disabled{opacity:.5;cursor:default}',
-      '.dsvc-confirm-cf:focus-visible,.dsvc-confirm-cc:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-      '.dsvc-confirm-done{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}',
-      '.dsvc-confirm-chip{font-size:11px;color:var(--dsw-alias-state-success-primary);border-radius:99px;padding:2px 10px;',
-      'border:1px solid color-mix(in oklab,var(--dsw-alias-state-success-primary) 45%,transparent)}',
-      '.dsvc-confirm-done.waiting .dsvc-confirm-chip{color:var(--dsw-alias-label-caption);border-color:var(--dsw-alias-border-l1)}',
       '.dsvc-skip{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:var(--dsw-radius-sm,6px);',
       'background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}',
       '.dsvc-skip-broken{border-left:2px solid var(--dsw-alias-state-warn-primary)}',
@@ -909,71 +840,11 @@ window.__ModuleLoader__.load({
       return props.children;
     }
 
-
-    /** The fixed message the resend button injects as a user message. */
-    const RESEND_MESSAGE = '这块 dsh-ui 卡片无法解析，请修正 JSON 后重发';
-
-    /**
-     * Copy one reply receipt to the clipboard when the session channel is
-     * unavailable, so the user can still paste the answer as a message.
-     * @param {string} text the reply text
-     * @returns {boolean} whether the clipboard write was dispatched
-     */
-    function copyReceipt(text) {
-      try {
-        if (typeof navigator !== 'undefined' && navigator.clipboard
-          && typeof navigator.clipboard.writeText === 'function') {
-          navigator.clipboard.writeText(text);
-          return true;
-        }
-      } catch (error) {
-        // Clipboard access is best-effort; the card stays actionable.
-      }
-      return false;
-    }
-
-    /**
-     * The session channel for card answers: prompt() on the bound session,
-     * the same face the shipped conversation service uses for sends. The
-     * browser is the owning peer, so no further permission gate applies.
-     * @param {object} ctx the client plugin context with the sessions service
-     * @returns {function(string, string, string): boolean} sendReply(sessionId, text, placement)
-     */
-    function makeCardSender(ctx) {
-      return function sendCardReply(sessionId, text, placement) {
-        try {
-          const binding = ctx.sessions && typeof ctx.sessions.binding === 'function'
-            ? ctx.sessions.binding(sessionId)
-            : undefined;
-          const session = binding && binding.session;
-          if (session && typeof session.prompt === 'function') {
-            const outcome = session.prompt(
-              [{ type: 'text', text: text }],
-              placement === 'steer' ? 'steer' : 'queue',
-            );
-            if (outcome && typeof outcome.then === 'function') {
-              outcome.then(function (result) {
-                if (!result || result.ok !== true) {
-                  console.error('[dsh-visual-output] card reply was not accepted');
-                }
-              }, function (error) {
-                console.error('[dsh-visual-output] card reply failed:', error);
-              });
-            }
-            return true;
-          }
-        } catch (error) {
-          console.error('[dsh-visual-output] card reply failed:', error);
-        }
-        return false;
-      };
-    }
-
     function toneClass(tone) {
       return tone ? ' dsvc-tone-' + tone : '';
     }
 
-    /** A small check glyph for selected options and finished steps. */
+    /** A small check glyph for finished steps. */
     function svgCheck() {
       return h(
         'svg',
@@ -1190,186 +1061,6 @@ window.__ModuleLoader__.load({
             }),
           );
         }),
-      );
-    }
-
-    /**
-     * Whether the session the card lives in is generating right now. Call this
-     * only while rendering: it forwards to the owner's useSession hook, which
-     * is invalid outside React's render phase.
-     */
-    function useRunning(props) {
-      const useSession = typeof props.useSession === 'function' ? props.useSession : null;
-      if (useSession === null) return false;
-      return Boolean(useSession(function (snapshot) {
-        return snapshot !== null && typeof snapshot === 'object' && snapshot.running === true;
-      }));
-    }
-
-    /**
-     * Send one answer through the session channel, with the clipboard as the
-     * fallback, and report whether the user will see it delivered. The running
-     * flag is captured during render, never read through a hook here: this
-     * runs inside click handlers, outside React's render phase.
-     */
-    function deliverAnswer(props, text) {
-      let delivered = typeof props.sendReply === 'function'
-        ? props.sendReply(props.sessionId, text, props.running === true ? 'steer' : 'queue')
-        : false;
-      if (!delivered) delivered = copyReceipt(text);
-      return delivered;
-    }
-
-    function CardOptions(props) {
-      const node = props.node;
-      const t = props.t;
-      const selection = React.useState([]);
-      const selected = selection[0];
-      const setSelection = selection[1];
-      const freetext = React.useState('');
-      const freetextValue = freetext[0];
-      const setFreetext = freetext[1];
-      const answered = React.useState(null);
-      const answer = answered[0];
-      const setAnswered = answered[1];
-      const interactive = props.streaming !== true && answer === null && props.expired !== true;
-      const mode = props.expired === true ? 'expired' : props.streaming === true ? 'waiting'
-        : answer !== null ? 'answered' : 'live';
-      const chip = mode === 'waiting' ? t('cardWaiting')
-        : mode === 'answered' ? t('cardAnswered')
-          : mode === 'expired' ? t('cardExpired')
-            : node.multi ? t('cardMulti') : t('cardSingle');
-
-      function submitAnswer(picks, other) {
-        const reply = cardReplyText({ title: props.replyTitle, picks: picks, other: other });
-        if (reply === null) return;
-        if (deliverAnswer(props, reply)) setAnswered({ picks: picks, other: other || null });
-      }
-
-      function toggle(option) {
-        if (!interactive) return;
-        if (node.multi) {
-          setSelection(selected.indexOf(option.label) === -1
-            ? selected.concat([option.label])
-            : selected.filter(function (label) { return label !== option.label; }));
-          return;
-        }
-        setSelection([option.label]);
-        if (!node.freetext) submitAnswer([option.label], null);
-      }
-
-      const summary = answer === null ? null
-        : answer.picks.concat(answer.other === null ? [] : [answer.other]).join('、');
-
-      return h(
-        'div',
-        { className: 'dsvc-optcard', 'data-state': mode },
-        h(
-          'div',
-          { className: 'dsvc-opt-st ' + mode },
-          h('span', { className: 'dsvc-opt-chip' }, chip),
-          summary === null ? null : h('span', { className: 'dsvc-opt-sum' }, summary),
-        ),
-        node.options.map(function (option, index) {
-          const isSelected = (answer !== null ? answer.picks : selected).indexOf(option.label) !== -1;
-          return h(
-            'button',
-            {
-              key: 'o' + index,
-              type: 'button',
-              className: 'dsvc-optrow' + (node.multi ? ' multi' : '') + (isSelected ? ' sel' : ''),
-              disabled: !interactive,
-              onClick: function () { toggle(option); },
-              'aria-pressed': isSelected,
-            },
-            h('span', { className: 'dsvc-opt-mk', 'aria-hidden': true }, isSelected ? svgCheck() : null),
-            h(
-              'span',
-              { className: 'dsvc-opt-tx' },
-              h('span', { className: 'dsvc-opt-l' }, option.label),
-              option.description === null ? null : h('span', { className: 'dsvc-opt-d' }, option.description),
-            ),
-          );
-        }),
-        node.multi && !node.freetext ? h(
-          'button',
-          {
-            type: 'button',
-            className: 'dsvc-opt-submit',
-            disabled: !interactive,
-            onClick: function () { submitAnswer(selected, null); },
-          },
-          t('cardSubmit'),
-        ) : null,
-        node.freetext ? h(
-          'div',
-          { className: 'dsvc-freetxt' },
-          h('input', {
-            className: 'dsvc-freetxt-input',
-            value: interactive ? freetextValue : (answer !== null && answer.other !== null ? answer.other : ''),
-            disabled: !interactive,
-            placeholder: node.freetextHint === null ? undefined : node.freetextHint,
-            onChange: function (event) {
-              setFreetext(typeof event.target === 'object' && event.target !== null ? event.target.value : '');
-            },
-          }),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsvc-freetxt-btn',
-              disabled: !interactive,
-              onClick: function () { submitAnswer(selected, freetextValue.trim()); },
-            },
-            t('cardSubmit'),
-          ),
-        ) : null,
-      );
-    }
-
-    function CardConfirm(props) {
-      const node = props.node;
-      const t = props.t;
-      const answered = React.useState(null);
-      const answer = answered[0];
-      const setAnswered = answered[1];
-      const interactive = props.streaming !== true && answer === null;
-
-      function choose(label) {
-        if (!interactive) return;
-        const reply = cardReplyText({ title: props.replyTitle, confirm: label });
-        if (reply === null) return;
-        if (deliverAnswer(props, reply)) setAnswered(label);
-      }
-
-      if (answer !== null) {
-        return h(
-          'div',
-          { className: 'dsvc-confirm-done answered' },
-          h('span', { className: 'dsvc-confirm-chip' }, t('cardAnswered')),
-          h('span', null, answer),
-        );
-      }
-      if (!interactive) {
-        return h(
-          'div',
-          { className: 'dsvc-confirm-done waiting' },
-          h('span', { className: 'dsvc-confirm-chip' }, t('cardWaiting')),
-        );
-      }
-      return h(
-        'div',
-        { className: 'dsvc-confirm' },
-        h(
-          'button',
-          { type: 'button', className: 'dsvc-confirm-cc', onClick: function () { choose(node.cancelLabel); } },
-          node.cancelLabel,
-        ),
-        h(
-          'button',
-          { type: 'button', className: 'dsvc-confirm-cf', onClick: function () { choose(node.confirmLabel); } },
-          node.confirmLabel,
-        ),
       );
     }
 
@@ -1755,7 +1446,7 @@ window.__ModuleLoader__.load({
     }
 
     const CARD_MIN_WIDTHS = {
-      metric: '96px', chart: '260px', compare: '280px', options: '220px', confirm: '220px',
+      metric: '96px', chart: '260px', compare: '280px',
       table: '280px', timeline: '220px', list: '240px', kv: '220px', progress: '220px',
       codeBlock: '260px', tabs: '280px', accordion: '240px', carousel: '280px', gallery: '260px',
       image: '200px', group: '240px',
@@ -1806,10 +1497,6 @@ window.__ModuleLoader__.load({
           return h(CardCallout, props);
         case 'compare':
           return h(CardCompare, props);
-        case 'options':
-          return h(CardOptions, props);
-        case 'confirm':
-          return h(CardConfirm, props);
         case 'group':
           return h(CardGroup, props);
         case 'list':
@@ -1850,50 +1537,16 @@ window.__ModuleLoader__.load({
           return h(CardSkip, props);
       }
     }
-
-    /** The raw source of a body that named a component but cannot parse. */
     function BrokenJsonCard(props) {
-      const t = props.t;
-      const sent = React.useState(false);
-      const isSent = sent[0];
-      const setSent = sent[1];
       return h(
         'figure',
         { className: 'dsv-cards', 'data-state': 'broken' },
         h('div', { className: 'dsv-cards-source' }, props.node.source),
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'dsv-cards-resend',
-            disabled: isSent,
-            'aria-label': isSent ? '已请求重发' : '请求模型修正 JSON 后重发这块卡片',
-            onClick: function () {
-              if (isSent) return;
-              if (deliverAnswer(props, RESEND_MESSAGE)) setSent(true);
-            },
-          },
-          t('cardResend'),
-        ),
       );
     }
-
-    /**
-     * The whole component-card figure: a title row and the normalized node
-     * tree, with the interactive props threaded to the answer surfaces.
-     */
     function CardView(props) {
       const node = props.node;
       if (node.type === 'broken-json') return h(BrokenJsonCard, props);
-      const shared = {
-        streaming: props.streaming === true,
-        expired: props.expired === true,
-        running: props.running === true,
-        sendReply: props.sendReply,
-        sessionId: props.sessionId,
-        t: props.t,
-        replyTitle: typeof node.title === 'string' ? node.title : '',
-      };
       return h(
         'figure',
         { className: 'dsv-cards', 'data-state': 'ok' },
@@ -1901,11 +1554,10 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'dsv-cards-body' },
-          h(CardNode, Object.assign({ node: node }, shared)),
+          h(CardNode, { node: node, t: props.t }),
         ),
       );
     }
-
     /**
      * The outer dsh-ui fence layer: a body that parses to component objects
      * renders as a card here; a top-level chart, an unidentified body, or an
@@ -1913,14 +1565,13 @@ window.__ModuleLoader__.load({
      */
     function CardFenceLayer(props) {
       const t = typeof props.t === 'function' ? props.t : function (key) { return key; };
-      const running = useRunning(props);
       try {
         const parsed = parseDshUiCards(props.code, { streaming: Boolean(props.streaming) });
         if (parsed.status === 'ok') {
           return h(
             VisualBoundary,
             { fallback: t('boundary'), fallbackHint: t('failedHint') },
-            h(CardView, Object.assign({}, props, { node: parsed.node, t: t, running: running })),
+            h(CardView, { node: parsed.node, t: t }),
           );
         }
         if (parsed.status === 'incomplete') {
@@ -2453,7 +2104,7 @@ window.__ModuleLoader__.load({
 
     return {
       name: 'visualizer',
-      inject: ['slots', 'locale', 'sessions'],
+      inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(function () {
           return ctx.locale.register(NS, { zh: zh, en: en });
@@ -2487,18 +2138,13 @@ window.__ModuleLoader__.load({
           });
         }, 'dsh-visual-output: chart fence');
 
-        const sendCardReply = makeCardSender(ctx);
-        const CardFenceRow = function CardFenceRow(props) {
-          return h(CardFenceLayer, Object.assign({}, props, { sendReply: sendCardReply }));
-        };
-
         ctx.effect(function () {
           return ctx.slots.inject(FENCE, function () {
             return ctx.slots.register(
               // Nested outside the chart layer: hoc layers nest by ascending
               // order, lowest outermost, and the chart layer sits at 0.
               { name: FENCE, key: FENCE_KEY, id: 'dsh-visual-output/fence/dsh-ui-cards', locale: NS, order: -100 },
-              CardFenceRow,
+              CardFenceLayer,
             );
           });
         }, 'dsh-visual-output: card fence');

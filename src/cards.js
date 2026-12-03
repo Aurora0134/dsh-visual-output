@@ -8,8 +8,7 @@
  * JSON object whose type is a known component (a top-level chart object stays
  * with the chart layer, which this layer wraps) or to an array, which wraps
  * into a stack. Damaged fields degrade to gray skip rows inside the card; a
- * body that cannot parse at all renders as the raw source with a resend
- * button in the client.
+ * body that cannot parse at all renders as raw source in the client.
  *
  * The same fence key also carries the genui dialect (@changfenhuang/
  * dsh-genui): a typeless root with an items array, a root naming a
@@ -35,11 +34,11 @@ export const CARD_LIMITS = Object.freeze({
 
 /** Component type words this engine claims at the fence root. */
 const CARD_COMPONENTS = new Set([
-  'stack', 'row', 'text', 'metric', 'steps', 'callout', 'compare', 'options', 'confirm',
+  'stack', 'row', 'text', 'metric', 'steps', 'callout', 'compare',
 ]);
 
 /** Matches a fence that names a component object, whatever else is wrong with it. */
-const CARD_MARKER = /"type"\s*:\s*"(?:stack|row|text|metric|steps|callout|compare|options|confirm)"/;
+const CARD_MARKER = /"type"\s*:\s*"(?:stack|row|text|metric|steps|callout|compare)"/;
 
 /** Component words that only the genui dialect uses (shared names route by shape). */
 const GENUI_ONLY = new Set([
@@ -154,11 +153,6 @@ function cardUtf8Bytes(value) {
 function clip(text, max) {
   const value = typeof text === 'string' ? text : String(text);
   return value.length > max ? value.slice(0, Math.max(0, max - 1)) + '…' : value;
-}
-
-/** One display value without newline noise, for reply lines and summaries. */
-function oneLine(value) {
-  return String(value === null || value === undefined ? '' : value).replace(/[\r\n]+/g, ' ').trim();
 }
 
 /** A finite number with thousands grouping and at most two decimals. */
@@ -301,10 +295,6 @@ function itemNode(raw) {
       return calloutNode(raw);
     case 'compare':
       return compareNode(raw);
-    case 'options':
-      return optionsNode(raw);
-    case 'confirm':
-      return confirmNode(raw);
     default:
       return { type: 'unknown', name: type };
   }
@@ -471,37 +461,6 @@ function compareNode(raw) {
   return { type: 'compare', items };
 }
 
-function optionsNode(raw) {
-  if (raw.id === null || raw.id === undefined || String(raw.id) === '') return { type: 'broken', name: 'options' };
-  if (!Array.isArray(raw.options) || raw.options.length === 0) return { type: 'broken', name: 'options' };
-  const options = [];
-  for (const option of raw.options) {
-    const source = option !== null && typeof option === 'object' ? option : {};
-    options.push({
-      label: clip(String(source.label === null || source.label === undefined ? '' : source.label), 60),
-      description: source.description === null || source.description === undefined ? null : clip(String(source.description), 80),
-    });
-  }
-  return {
-    type: 'options',
-    id: String(raw.id),
-    options,
-    multi: raw.multi === true,
-    freetext: raw.freetext === true || typeof raw.freetext === 'string',
-    freetextHint: typeof raw.freetext === 'string' ? raw.freetext : null,
-  };
-}
-
-function confirmNode(raw) {
-  if (raw.id === null || raw.id === undefined || String(raw.id) === '') return { type: 'broken', name: 'confirm' };
-  return {
-    type: 'confirm',
-    id: String(raw.id),
-    confirmLabel: raw.confirmLabel === null || raw.confirmLabel === undefined ? '确认' : clip(String(raw.confirmLabel), 20),
-    cancelLabel: raw.cancelLabel === null || raw.cancelLabel === undefined ? '取消' : clip(String(raw.cancelLabel), 20),
-  };
-}
-
 /**
  * Split dsh-ui text into paragraphs of inline tokens: images and links reduce
  * to their text, **bold**, `code`, and ==mark== become their token kinds, and
@@ -568,25 +527,6 @@ function textInlineTokens(text) {
   }
   flush();
   return tokens;
-}
-
-/**
- * Build the dsh-ui reply message a card click sends back: a title line, one
- * 选择： line per pick, one 其他： line for free text, and one 确认： line.
- * @param {{title?: string, picks?: string[], other?: string|null, confirm?: string|null}} parts the answer
- * @returns {string|null} the reply text, or null when there is nothing to send
- */
-export function cardReplyText(parts) {
-  const lines = [];
-  for (const pick of parts.picks || []) lines.push('选择：' + oneLine(pick));
-  if (parts.other !== null && parts.other !== undefined && String(parts.other) !== '') {
-    lines.push('其他：' + oneLine(parts.other));
-  }
-  if (parts.confirm !== null && parts.confirm !== undefined && String(parts.confirm) !== '') {
-    lines.push('确认：' + oneLine(parts.confirm));
-  }
-  if (lines.length === 0) return null;
-  return '[dsh-ui reply] ' + oneLine(parts.title || '') + '\n' + lines.join('\n');
 }
 
 /* ------------------------------------------------------------------ *

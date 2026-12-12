@@ -48,7 +48,14 @@ const CHART_GUIDANCE = [
 const VISUAL_GUIDANCE = [
   '解释流程、实体关系或界面布局时，在回复正文需要插图的位置写一个 `dsh-visual` 代码块：语言词后写一行标题，块体是一份完整 SVG 文档，客户端会把它渲染成图片卡片。',
   '',
-  '绘图前先调用 `visual_guide` 读取画布、配色与硬性限制。同一组信息只画一次，每轮最多 3 张；用户没有要图、或一句话和表格能说清时，不要画。',
+  '```dsh-visual',
+  '请求耗时分布',
+  '<svg viewBox="0 0 720 320" xmlns="http://www.w3.org/2000/svg"><rect x="40" y="40" width="640" height="240" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/></svg>',
+  '```',
+  '',
+  '不要在正文里另写 svg、xml 之类的语言名。',
+  '',
+  '绘图前先调用 `visual_guide` 读取画布、配色与硬性限制。同一组信息只画一次，每轮最多 3 张；用户没有图、或一句话和表格能说清时，不要画。',
 ].join('\n');
 
 const CARDS_GUIDANCE =

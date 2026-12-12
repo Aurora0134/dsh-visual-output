@@ -3672,6 +3672,13 @@ window.__ModuleLoader__.load({
     const SVG_OPEN = /^<svg\b/i;
 
     /**
+     * A body line that only names the payload format, the way the language word
+     * of a plain svg fence head does. The fence already declares the format, so such a line
+     * is redundant at the top of the body and must never become the title.
+     */
+    const FORMAT_WORD = /^(?:svg|xml|svg\s*\+\s*xml|html)$/i;
+
+    /**
      * Mermaid's own leading diagram type words, from the 11.4.1 engine
      * detectors this plugin loads (graph, flowchart, sequenceDiagram,
      * classDiagram, stateDiagram, erDiagram, journey, gantt, pie,
@@ -3684,49 +3691,82 @@ window.__ModuleLoader__.load({
     const MERMAID_TYPE = /^(?:graph|flowchart|sequenceDiagram|classDiagram|stateDiagram|erDiagram|gantt|pie|mindmap|timeline|gitGraph|journey|quadrantChart|xychart|requirement|C4(?:Context|Container|Component|Dynamic|Deployment)|block-beta|architecture|sankey-beta|packet-beta|kanban|info|error|---|%%)/i;
 
     /**
-     * Split one fence body into its optional leading title line and the
-     * diagram source, before normalize or the streaming decision touches
-     * the body. The host's fence contract keeps the title inside code, the
-     * body without its closing newline, when the model writes the title as
-     * the line after the language word, and passes meta, the info string
-     * after the language word, only when the title travels in the fence
-     * head; both shapes must reach the renderer as one title plus one clean
-     * source.
+     * Split one fence body into its optional leading title and the diagram
+     * source, before normalize or the streaming decision touches the body. The
+     * host's fence contract keeps the title inside code, the body without its
+     * closing newline, when the model writes the title as the line after the
+     * language word, and passes meta, the info string after the language word,
+     * only when the title travels in the fence head; both shapes must reach the
+     * renderer as one title plus one clean source.
      *
-     * A non-blank first line is the title when it does not begin the diagram
-     * itself; isSourceLine decides what beginning the diagram means, because
-     * the two fences differ: the <svg open tag for dsh-visual, a diagram
-     * type keyword for mermaid, whose body legitimately opens with its type
-     * declaration. Title priority: the body line, then the info-string meta,
-     * then the caller's untitled fallback; the title is capped at 80
-     * characters, and the source keeps the body verbatim from its second
-     * line on.
+     * The document starts at the first line isSourceLine claims, and that is
+     * what the two fences differ on: the <svg open tag for dsh-visual, a
+     * diagram type keyword for mermaid, whose body legitimately opens with its
+     * type declaration. Every non-blank line above that start is title text,
+     * joined into one line and capped at 80 characters, except a line
+     * isFormatWord recognizes as a redundant format name. A body with no
+     * source line keeps its text untouched, so normalize still rejects it.
+     * Title priority: the body lines, then the info-string meta, then the
+     * caller's untitled fallback.
      *
      * @param {string|undefined} code the fence body
      * @param {string|undefined} meta the info string after the language word
-     * @param {function(string): boolean} isSourceLine tests one trimmed first line
+     * @param {function(string): boolean} isSourceLine tests one trimmed line
+     * @param {function(string): boolean} [isFormatWord] tests one redundant format line
      * @returns {{ title: string | null, source: string }} the title and the body
      */
-    function splitFenceTitle(code, meta, isSourceLine) {
+    function splitFenceTitle(code, meta, isSourceLine, isFormatWord) {
       const text = typeof code === 'string' ? code : '';
       const metaTitle = typeof meta === 'string' ? meta.trim() : '';
-      const lineEnd = text.indexOf('\n');
-      const firstLine = (lineEnd === -1 ? text : text.slice(0, lineEnd)).trim();
-      if (firstLine !== '' && !isSourceLine(firstLine)) {
+      const lines = text.split('\n');
+      const namesFormat = typeof isFormatWord === 'function' ? isFormatWord : () => false;
+      let start = -1;
+      for (let index = 0; index < lines.length; index += 1) {
+        if (isSourceLine(lines[index].trim())) {
+          start = index;
+          break;
+        }
+      }
+      if (start === -1) {
+        // No line opens the document: keep the old shape, so a body that is
+        // only a title line reaches the renderer with no source at all.
+        const lineEnd = text.indexOf('\n');
+        const firstLine = (lineEnd === -1 ? text : text.slice(0, lineEnd)).trim();
+        if (firstLine !== '' && !namesFormat(firstLine)) {
+          return {
+            title: firstLine.slice(0, 80),
+            source: lineEnd === -1 ? '' : text.slice(lineEnd + 1),
+          };
+        }
         return {
-          title: firstLine.slice(0, 80),
-          source: lineEnd === -1 ? '' : text.slice(lineEnd + 1),
+          title: metaTitle === '' ? null : metaTitle.slice(0, 80),
+          source: text,
         };
       }
+      if (start === 0) {
+        return {
+          title: metaTitle === '' ? null : metaTitle.slice(0, 80),
+          source: text,
+        };
+      }
+      const head = lines.slice(0, start)
+        .map((line) => line.trim())
+        .filter((line) => line !== '' && !namesFormat(line));
+      const bodyTitle = head.join(' ').slice(0, 80);
       return {
-        title: metaTitle === '' ? null : metaTitle.slice(0, 80),
-        source: text,
+        title: bodyTitle === '' ? (metaTitle === '' ? null : metaTitle.slice(0, 80)) : bodyTitle,
+        source: lines.slice(start).join('\n'),
       };
     }
 
     /** A trimmed first line that opens the SVG document itself. */
     function isSvgSourceLine(line) {
       return SVG_OPEN.test(line);
+    }
+
+    /** A trimmed head line that only repeats the payload format. */
+    function isFormatWord(line) {
+      return FORMAT_WORD.test(line);
     }
 
     /**
@@ -3750,7 +3790,7 @@ window.__ModuleLoader__.load({
     function VisualFenceLayer(props) {
       const t = typeof props.t === 'function' ? props.t : function (key) { return key; };
       const streaming = props.streaming === true;
-      const split = splitFenceTitle(props.code, props.meta, isSvgSourceLine);
+      const split = splitFenceTitle(props.code, props.meta, isSvgSourceLine, isFormatWord);
       const source = split.source;
       if (source.trim() !== '') {
         try {

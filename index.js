@@ -75,8 +75,10 @@ export function apply(ctx, config = {}) {
   const cards = config.cards !== false;
   const mermaid = config.mermaid !== false;
 
-  ctx.tools.register(
-    {
+  // 0.3.0 dropped the step-time tool condition (`register(tool, { when })`), so
+  // the switch is the registration itself: no row means no tool and no guidance.
+  if (enabled) {
+    ctx.effect(() => ctx.tools.register({
       name: GUIDE_TOOL,
       description: GUIDE_DESCRIPTION,
       parameters: { type: 'object', additionalProperties: false, properties: {} },
@@ -88,17 +90,16 @@ export function apply(ctx, config = {}) {
       execute() {
         return GUIDE;
       },
-    },
-    { when: () => enabled },
-  );
+    }), 'dsh-visualizer: visual_guide tool');
+  }
 
   ctx.systemPrompt.section({
     name: 'visual-fence',
     order: SECTION_ORDER,
-    text: ({ scope, toolSet }) => {
+    text: ({ scope }) => {
       const parts = [ROUTING_INTRO];
       if (charts) parts.push(CHART_GUIDANCE);
-      if (ctx.tools.get(GUIDE_TOOL, scope, toolSet) !== undefined) parts.push(VISUAL_GUIDANCE);
+      if (ctx.tools.get(GUIDE_TOOL, scope) !== undefined) parts.push(VISUAL_GUIDANCE);
       return parts.length > 1 ? parts.join('\n\n') : '';
     },
   });

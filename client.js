@@ -1351,7 +1351,8 @@ window.__ModuleLoader__.load({
       const type = json.type;
       if (type === 'chart') return { status: 'pass' };
       if (typeof type !== 'string' || !CARD_COMPONENTS.has(type)) return { status: 'pass' };
-      const title = typeof json.title === 'string' && json.title.trim() !== '' ? json.title : null;
+      const usesTitleAsLabel = type === 'metric' && json.label == null && !Array.isArray(json.items);
+      const title = !usesTitleAsLabel && typeof json.title === 'string' && json.title.trim() !== '' ? json.title : null;
       const children = type === 'stack' || type === 'row' ? containerChildren(json) : [itemNode(json)];
       if (children.length === 0 && title === null) return { status: 'pass' };
       return { status: 'ok', node: { type: 'stack', title, children }, notes: collectNotes(children) };
@@ -1410,6 +1411,10 @@ window.__ModuleLoader__.load({
             tone: toneOf(raw.tone),
           };
         case 'metric':
+          if (Array.isArray(raw.items) && raw.value === undefined) {
+            if (!raw.items.length) return { type: 'broken', name: 'metric' };
+            return { type: 'row', children: raw.items.map(metricNode) };
+          }
           return metricNode(raw);
         case 'chart':
           return chartNode(raw);
@@ -1425,15 +1430,18 @@ window.__ModuleLoader__.load({
     }
     
     function metricNode(raw) {
-      if (raw.label === null || raw.label === undefined) return { type: 'broken', name: 'metric' };
+      const label = raw?.label ?? (typeof raw?.title === 'string' ? raw.title.trim() : '');
+      if (label === '') return { type: 'broken', name: 'metric' };
       const value = formatMetricValue(raw.value);
       if (value === null) return { type: 'broken', name: 'metric' };
+      const unit = typeof raw.unit === 'string' && raw.value != null && !value.endsWith(raw.unit) ? raw.unit : '';
+      const caption = raw.caption ?? [raw.detail, raw.hint, raw.note, raw.description].find((v) => typeof v === 'string');
       return {
         type: 'metric',
-        label: clip(String(raw.label), 40),
-        value,
+        label: clip(String(label), 40),
+        value: clip(value + unit, 40),
         tone: toneOf(raw.tone),
-        caption: raw.caption === null || raw.caption === undefined ? null : clip(String(raw.caption), 40),
+        caption: caption == null ? null : clip(String(caption), 40),
       };
     }
     

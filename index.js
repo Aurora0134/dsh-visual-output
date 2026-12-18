@@ -59,7 +59,7 @@ const VISUAL_GUIDANCE = [
 ].join('\n');
 
 const CARDS_GUIDANCE =
-  '给出关键数字结论时，在结论附近输出 dsh-ui 指标卡代码块（type: metric，或 stack 组合 metric/text/callout）。计划进度用 steps、方案对比用 compare、风险提示用 callout（tone: good/warn/bad/info）。需要用户决策时调用 ask_user_question 工具。';
+  '给出关键数字结论时，在结论附近输出 dsh-ui 指标卡代码块（单项示例 {"type":"metric","label":"通过率","value":"98%"}，可选 caption 和 tone。多项用 stack 组合 metric/text/callout，放在 children 数组中）。计划进度用 steps、方案对比用 compare、风险提示用 callout（tone: good/warn/bad/info）。需要用户决策时调用 ask_user_question 工具。';
 
 const MERMAID_GUIDANCE =
   '解释流程或实体关系时优先 dsh-visual 围栏（离线、像素可控）；节点超过约 12 个或用户指定 mermaid 时输出 mermaid 围栏（联网渲染、离线显示源码）。';
